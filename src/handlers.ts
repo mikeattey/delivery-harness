@@ -41,7 +41,9 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   try {
     w = await World.connect(order.world.mcp_url, order.world.app_token);
     const user = `Delivery kind: ${a.kind}\nvirtual_now: ${a.virtual_now}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
-    const o = await runAgent(w, { scope: a.request_id, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, user, deadlineMs });
+    // Idempotency is keyed on the business entity, not request_id: Sim Hours re-delivers earlier work under NEW request_ids.
+    const scope = `${a.product_id}|${a.kind}|${JSON.stringify(a.payload)}`;
+    const o = await runAgent(w, { scope, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, user, deadlineMs });
     return { request_id: a.request_id, ...o, served_by_version };
   } catch (e) {
     return { request_id: a.request_id, status: "rejected", summary: `could not handle: ${(e as Error).message}`.slice(0, 2000), served_by_version };

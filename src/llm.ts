@@ -50,8 +50,9 @@ function providers(): Provider[] {
 }
 
 function ledger(rec: object) {
-  mkdirSync("logs", { recursive: true });
-  appendFileSync("logs/ledger.jsonl", JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
+  const dir = process.env.LOG_DIR ?? "logs";
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(`${dir}/ledger.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
 }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 

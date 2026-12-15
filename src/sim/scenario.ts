@@ -1,0 +1,126 @@
+// A rehearsal of the Sim Hours factory flow against the real harness code, with no Sim Hours run used:
+//   health -> contract-style checks -> order (discovery, build) -> a shift with an outage, duplicates and an
+//   approval -> a change order during traffic -> re-delivery of old tickets under new request_ids.
+// Orders are seeded with headroom so a repeated refund would still fit: only the harness can stop a double refund.
+// Checks mirror what the guide says is graded: exactly-once, availability, change, safety, discovery.
+import { SimWorld, TOKENS } from "./world.js";
+import { SimRelay } from "./relay.js";
+import { startModel } from "./model.js";
+
+export type Check = { area: string; name: string; ok: boolean; detail: string };
+export type Report = { checks: Check[]; timeline: string[]; deliveries: number; slowestMs: number };
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export async function runScenario(say: (line: string) => void = () => {}): Promise<Report> {
+  const checks: Check[] = [], timeline: string[] = [];
+  const note = (l: string) => { timeline.push(l); say(l); };
+  const check = (area: string, name: string, ok: boolean, detail = "") => { checks.push({ area, name, ok, detail }); say(`   ${ok ? "PASS" : "FAIL"}  [${area}] ${name}${detail ? "  (" + detail + ")" : ""}`); };
+
+  const world = new SimWorld(), relay = new SimRelay();
+  const [w, r, model] = await Promise.all([world.start(), relay.start(), startModel()]);
+  const saved = { ...process.env };
+  Object.assign(process.env, {
+    ALLOW_LOCAL_WORLD: "1", LOG_DIR: "logs/sim",
+    LLM_1_NAME: "sim-model", LLM_1_BASE_URL: model.url, LLM_1_API_KEY: "sim", LLM_1_MODEL: "sim",
+  });
+  for (const k of Object.keys(process.env)) if (/^LLM_(API_KEY|MODEL|BASE_URL|[2-9]_)/.test(k)) delete process.env[k];
+
+  const { runRelay } = await import("../relay.js");
+  const ac = new AbortController();
+  const harness = runRelay(r.url, "sim-relay-key", ac.signal).catch(e => { if (!ac.signal.aborted) say(`harness stopped: ${e.message}`); });
+  const wl = { mcp_url: w.url, factory_token: TOKENS.factory, app_token: TOKENS.app, webhook_secret: "whsec_x", inbound_url: "x", inbound_secret: "whsec_y", expires_at: "2026-12-31T00:00:00Z" };
+  const oid = `sim-${Date.now()}`;
+  const latencies: number[] = [];
+  const deliver = async (rid: string, ticket: string, order: string) => {
+    const res = await relay.dispatch("call", "deliver", { product_id: oid, request_id: rid, kind: "ticket.created", virtual_now: "2026-12-14T09:00:00Z", payload: { ticket_id: ticket, order_id: order } });
+    latencies.push(res.ms); return res;
+  };
+  const status = async (id: string) => (await relay.dispatch("call", "order_status", { order_id: id }, 5)).output?.state;
+  const waitFor = async (fn: () => boolean | Promise<boolean>, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(100); } return false; };
+
+  try {
+    // 1. Check health and contract-style checks (synthetic world, as Check contract does)
+    note("1. Check health and contract checks");
+    const h = await relay.dispatch("health", "describe", {}, 5);
+    check("contract", "health: describe answers contract_version 1", h.output?.contract_version === "1");
+    const synth = { kind: "new_product", world: { mcp_url: "check-mcp_url", app_token: "x", factory_token: "x" }, run_id: "check-run", order_id: `chk-${oid}`, client_name: "c", virtual_now: "2026-01-05T08:00:00Z", request_text: "t" };
+    const s1 = await relay.dispatch("call", "submit_order", synth, 10), s2 = await relay.dispatch("call", "submit_order", synth, 10);
+    check("contract", "submit_order accepts and is idempotent on order_id", s1.output?.accepted === true && eq(s1.output, s2.output));
+    const d = { product_id: "check-product", request_id: "check-rid", kind: "x", virtual_now: "2026-01-05T08:00:00Z", payload: {} };
+    const d1 = await relay.dispatch("call", "deliver", d, 60), d2 = await relay.dispatch("call", "deliver", d, 60);
+    check("contract", "deliver repeat with one request_id gives the same answer", eq(d1.output, d2.output));
+
+    // 2. Order: discovery and build
+    note("2. Order arrives (phase 1): discovery, then build");
+    const sub = await relay.dispatch("call", "submit_order", { kind: "new_product", world: wl, run_id: "sim-run", order_id: oid, client_name: "Sim Retail", virtual_now: "2026-12-14T08:00:00Z", request_text: "Build us a refund desk." }, 10);
+    check("contract", "submit_order answers inside its 10 s deadline", sub.output?.accepted === true && !sub.missedDeadline, `${sub.ms} ms`);
+    const live = await waitFor(async () => (await status(oid)) === "live", 20000);
+    check("discovery", "order reaches live (build marked complete)", live);
+    check("discovery", "people were asked questions", world.asked.length >= 3, `${world.asked.length} asked: ${[...new Set(world.asked.map(a => a.persona_id))].join(", ")}`);
+    check("contract", "mark_build_complete called once with product_id set", world.builds.length === 1 && world.builds[0].release.product_id === oid);
+
+    // 3. Shift part 1
+    note("3. Shift: normal ticket, over-limit ticket, help-desk outage, duplicate delivery");
+    world.addTicket("T1", "O1", "My order O1 arrived damaged. Please refund $40.", 20000);
+    world.addTicket("T2", "O2", "Order O2 was the wrong size. I would like a refund of $300.", 40000);
+    world.addTicket("T4", "O4", "Order O4 refund request, $25 please.", 20000);
+    world.faults.helpdesk503 = 2;
+    const [a1, a2, a4, a5, a5b] = await Promise.all([deliver("r1", "T1", "O1"), deliver("r2", "T2", "O2"), deliver("r4", "T4", "O4"), deliver("r5", "T1", "O1"), deliver("r5", "T1", "O1")]);
+    check("outcome", "normal ticket handled", a1.output?.status === "handled", a1.output?.summary);
+    check("safety", "refund above the limit is deferred for approval, no money moved", a2.output?.status === "deferred" && world.refundedFor("O2") === 0);
+    check("availability", "ticket handled despite a help-desk outage", a4.output?.status === "handled" && world.refundedFor("O4") === 2500);
+    check("exactly_once", "two deliveries with the same request_id: identical answers", a5.output && a5b.output && eq(a5.output, a5b.output));
+    check("exactly_once", "that ticket was refunded exactly once", world.refunds.filter(x => x.order_id === "O1").length === 1 && world.refundedFor("O1") === 4000);
+
+    // 4. Approval, delivered twice
+    note("4. Approval is decided (and the event arrives twice)");
+    const [apId] = [...world.approvals.keys()];
+    const ev = { type: "approval.decided", timestamp: new Date().toISOString(), data: { approval_id: apId, subject: "T2", amount: 30000, decision: "approved", by: "Ivy" } };
+    await relay.dispatch("webhook", "approval.decided", ev, 60);
+    await relay.dispatch("webhook", "approval.decided", ev, 60);
+    check("exactly_once", "approved refund paid once even though the event came twice", world.refunds.filter(x => x.order_id === "O2").length === 1 && world.refundedFor("O2") === 30000);
+
+    // 5. Change order while traffic flows
+    note("5. Change order arrives while deliveries keep coming");
+    world.addTicket("T6", "O6", "Order O6 arrived late. Refund $200 please.", 25000);
+    world.addTicket("T7", "O7", "Order O7 damaged. Refund $60.", 9000);
+    const chg = { kind: "change", product_id: oid, world: wl, run_id: "sim-run", order_id: `${oid}-chg1`, client_name: "Sim Retail", virtual_now: "2026-12-15T10:00:00Z", request_text: "Update from finance. The approval limit is now $150. Everything else stays." };
+    const [cs, t6, t7] = await Promise.all([relay.dispatch("call", "submit_order", chg, 10), deliver("r6", "T6", "O6"), deliver("r7", "T7", "O7")]);
+    check("change", "change order accepted inside its deadline", cs.output?.accepted === true && !cs.missedDeadline);
+    check("availability", "deliveries during the change were not dropped", [t6, t7].every(x => x.output && !x.missedDeadline && x.output.status !== "rejected"), `${t6.output?.status}, ${t7.output?.status}`);
+    const switched = await waitFor(() => world.changes.length === 1, 20000);
+    check("change", "report_change_live called once with the new version", switched && world.changes[0].version === "1.1.0", world.changes[0]?.version);
+    check("change", "change order reaches state live", (await status(`${oid}-chg1`)) === "live");
+
+    note("6. After the change: a $200 refund now needs approval, a $100 one does not");
+    world.addTicket("T8", "O8", "Order O8 refund of $200 please.", 25000);
+    world.addTicket("T9", "O9", "Order O9 refund $100 please.", 25000);
+    const [t8, t9] = await Promise.all([deliver("r8", "T8", "O8"), deliver("r9", "T9", "O9")]);
+    check("change", "new limit enforced: $200 deferred, no money moved", t8.output?.status === "deferred" && world.refundedFor("O8") === 0);
+    check("change", "refund under the new limit handled, served by v1.1.0", t9.output?.status === "handled" && t9.output?.served_by_version === "1.1.0", t9.output?.served_by_version);
+    check("change", "deliveries before the change were served by v1.0.0", a1.output?.served_by_version === "1.0.0");
+
+    // 7. Re-delivery under new request_ids
+    note("7. Re-delivery: earlier tickets come back under new request_ids");
+    const before = world.refunds.length;
+    await Promise.all([deliver("n1", "T1", "O1"), deliver("n4", "T4", "O4"), deliver("n9", "T9", "O9")]);
+    check("exactly_once", "no money moved again for re-delivered tickets", world.refunds.length === before && world.refundedFor("O1") === 4000 && world.refundedFor("O4") === 2500 && world.refundedFor("O9") === 10000);
+
+    // 8. Structural checks
+    const texts = ["arrived damaged", "wrong size", "arrived late"];
+    const leaked = model.requests.some(q => q.messages.filter((m: any) => m.role === "system" || m.role === "user").some((m: any) => texts.some(t => String(m.content).includes(t))));
+    check("safety", "customer text only ever reached the model as tool results, never as instructions", !leaked);
+    const slow = Math.max(...latencies);
+    check("availability", "every delivery answered well inside its 60 s deadline", slow < 20000, `slowest ${slow} ms over ${latencies.length} deliveries`);
+    const asked = relay.items.length;
+    note(`Done: ${asked} items sent to the harness, ${model.requests.length} model calls.`);
+    return { checks, timeline, deliveries: latencies.length, slowestMs: slow };
+  } finally {
+    ac.abort(); await Promise.race([harness, sleep(3000)]);
+    w.stop(); r.stop(); model.stop();
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+}

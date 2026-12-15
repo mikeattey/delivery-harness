@@ -32,8 +32,9 @@ export class World {
     }));
     const w = new World(client);
     const { tools } = await client.listTools();
-    mkdirSync("logs", { recursive: true });
-    appendFileSync("logs/world-tools.jsonl", JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
+    const dir = process.env.LOG_DIR ?? "logs";
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(`${dir}/world-tools.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
     for (const [logical, candidates] of Object.entries(ALIASES)) {
       const hit = candidates.find(c => tools.some(t => t.name === c));
       if (hit) w.names.set(logical, hit);
