@@ -1,9 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 
-mkdirSync("data", { recursive: true });
-const db = new DatabaseSync("data/harness.db");
+// Each test process gets its own in-memory database (node --test sets NODE_TEST_CONTEXT), so parallel
+// test files never share state or lock each other. Override with HARNESS_DB.
+const dbPath = process.env.HARNESS_DB ?? (process.env.NODE_TEST_CONTEXT ? ":memory:" : "data/harness.db");
+if (dbPath !== ":memory:") mkdirSync("data", { recursive: true });
+const db = new DatabaseSync(dbPath);
 db.exec(`
+PRAGMA busy_timeout = 5000;
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS orders (order_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, state TEXT, body TEXT, result TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS deliveries (request_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, body TEXT, result TEXT, created_at TEXT);
