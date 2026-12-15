@@ -1,4 +1,5 @@
 import { test, after } from "node:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 process.env.ALLOW_LOCAL_WORLD = "1";
 process.env.LLM_API_KEY = "test"; process.env.LLM_MODEL = "fake";
@@ -86,6 +87,7 @@ test("approval flow: request approval, defer, then duplicate approval.decided ac
 test("change order: before it is live deliveries use v1.0.0 and the old rules; after it is live the change text reaches the model and the version moves", async () => {
   const t = await setup([
     { message: finalJson("handled", "before") },
+    { message: finalJson("handled", JSON.stringify({ limit_cents: 15000, evidence: "Approval limit is now $150" })) }, // limit extraction (change text is now in the notes)
     { message: finalJson("handled", "after") },
   ]);
   const world = { mcp_url: "x", factory_token: "f", app_token: "a" };
@@ -101,7 +103,65 @@ test("change order: before it is live deliveries use v1.0.0 and the old rules; a
   store.setOrderState(cid, "live");
   const after = await deliver(t.d(`q-${Date.now()}f2`));
   assert.equal(after.served_by_version, "1.1.0");
-  const sys = String(t.llm.requests[1].messages[0].content);
+  const sys = String(t.llm.requests[2].messages[0].content);
   assert.match(sys, /45-day window/); assert.match(sys, /Approval limit is now \$150/);
   void world; t.done();
+});
+
+
+// ---- approval limit guard ----
+const raw = (o: object) => ({ message: { role: "assistant", content: JSON.stringify(o) } });
+const note = (pid: string, answer: string) => {
+  mkdirSync("data/conversations", { recursive: true });
+  writeFileSync(`data/conversations/${pid}.jsonl`, JSON.stringify({ tool: "ask_person", persona_id: "ivy", question: "Who approves large refunds?", answer }) + "\n");
+};
+const refund = (id: string, amount: number) => ({ message: toolCall(id, "payments_refund", { order_id: "O1", line: "L1", amount }) });
+const LIMIT = raw({ limit_cents: 25000, evidence: "anything above $250 needs Ivy's approval" });
+const lastTool = (t: any) => String(t.llm.requests.at(-1).messages.filter((m: any) => m.role === "tool").at(-1)?.content);
+
+test("guard: a refund over the limit (read from the client's own words) is blocked in code; one under it goes through", async () => {
+  const t = await setup([LIMIT, refund("c1", 30000), refund("c2", 20000), { message: finalJson("handled", "done") }]);
+  note(t.pid, "Anything above $250 needs Ivy's approval before we move money.");
+  const r = await deliver(t.d(`q-${Date.now()}g1`));
+  assert.equal(r.status, "handled");
+  const refunds = t.world.calls.filter(c => c.tool === "payments_refund");
+  assert.equal(refunds.length, 1); assert.equal(refunds[0].args.amount, 20000); // 30000 never reached the world
+  assert.match(String(t.llm.requests[3].messages.filter((m: any) => m.role === "tool")[0].content), /BLOCKED by the harness/);
+  t.done();
+});
+
+test("guard: the limit applies to the running total of a delivery, not just one call", async () => {
+  const t = await setup([LIMIT, refund("c1", 15000), refund("c2", 15000), { message: finalJson("deferred", "needs approval") }]);
+  note(t.pid, "Anything above $250 needs Ivy's approval.");
+  await deliver(t.d(`q-${Date.now()}g2`));
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 1); // 15000 ok, +15000 = 30000 blocked
+  t.done();
+});
+
+test("guard: a limit the notes do not back up is discarded (falls back to the prompt), and the extraction is cached", async () => {
+  const t = await setup([raw({ limit_cents: 10000, evidence: "refunds over $100 need approval" }), refund("c1", 30000), { message: finalJson("handled", "done") },
+    refund("c2", 30000), { message: finalJson("handled", "done") }]);
+  note(t.pid, "Anything above $250 needs Ivy's approval.");
+  await deliver(t.d(`q-${Date.now()}g3`));
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 1); // invented limit not enforced
+  const before = t.llm.requests.length;
+  await deliver(t.d(`q-${Date.now()}g4`));
+  assert.ok(!t.llm.requests.slice(before).some(r => String(r.messages[0].content).includes("extract one number"))); // cached, no second extraction
+  t.done();
+});
+
+test("guard: after an approval the approved amount may move; after a rejection nothing may", async () => {
+  const mk = async (decision: string) => {
+    const tk = `T7-${decision}-${Date.now()}`;
+    const t = await setup([LIMIT,
+      { message: toolCall("a1", "teamchat_request_approval", { channel: "refund-approvals", subject: tk, amount: 30000 }) },
+      { message: finalJson("deferred", "waiting") },
+      refund("a2", 30000), { message: finalJson("handled", "after decision") }]);
+    note(t.pid, "Anything above $250 needs Ivy's approval.");
+    await deliver(t.d(`q-${Date.now()}h${decision}`, tk));
+    const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision, by: "Ivy" } });
+    return { t, w };
+  };
+  const a = await mk("approved"); assert.equal(a.t.world.calls.filter(c => c.tool === "payments_refund").length, 1); a.t.done();
+  const r = await mk("rejected"); assert.equal(r.t.world.calls.filter(c => c.tool === "payments_refund").length, 0); r.t.done();
 });

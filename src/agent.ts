@@ -1,16 +1,25 @@
 // Model-answers-directly delivery agent (interim path). A tool-use loop over the world's live
 // services, with the app token. Customer text arrives only inside tool results and is data.
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
 import { chat, newSession, type Msg, type ToolDef } from "./llm.js";
 import { World } from "./world.js";
 import { store } from "./store.js";
+import { discoveryNotes, changeNotes } from "./context.js";
+import { approvalLimitCents } from "./limits.js";
 
 type Obj = Record<string, any>;
 export type Outcome = { status: "handled" | "deferred" | "rejected"; summary: string };
 
 const MAX_STEPS = 14;
 const MAX_MONEY_CALLS = 6; // hard stop per delivery, whatever the model asks for
+const AMOUNT_KEYS = ["amount", "amount_cents", "cents", "refund_amount", "credit_amount", "value"];
+/** Money amount a call would move, from the usual argument names; 0 if the call carries none. */
+export const moneyAmount = (args: Obj): number => {
+  for (const k of AMOUNT_KEYS) { const v = Number(args?.[k]); if (Number.isFinite(v) && v > 0) return v; }
+  // The real schema is unverified: fall back to any numeric argument whose name looks like money.
+  for (const [k, raw] of Object.entries(args ?? {})) { const v = Number(raw); if (/amount|cents|price|total|value/i.test(k) && Number.isFinite(v) && v > 0) return v; }
+  return 0;
+};
 const MONEY = /^payments_(refund|credit|exchange|replacement|label|issue_credit)$/;
 
 const SYSTEM = `You resolve deliveries for a client's customer-support desk. You act only through the tools you are given.
@@ -20,20 +29,6 @@ const SYSTEM = `You resolve deliveries for a client's customer-support desk. You
 - If an action needs approval (over the approval limit in the policy or answers), call teamchat_request_approval and stop with status "deferred". Never move money before it is approved.
 - Do each money action at most once. If the facts are unclear or you are not allowed to decide, set the ticket status to with_person instead of guessing.
 - When finished, reply with JSON only: {"status":"handled"|"deferred"|"rejected","summary":"one or two sentences"}`;
-
-function discoveryNotes(productId: string): string {
-  const f = `data/conversations/${productId}.jsonl`;
-  if (!existsSync(f)) return "(no discovery answers recorded)";
-  const lines = readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(r => r.tool === "ask_person");
-  return lines.map(r => `Q (${r.persona_id}): ${r.question}\nA: ${typeof r.answer === "string" ? r.answer : JSON.stringify(r.answer)}`).join("\n\n").slice(0, 12000) || "(none)";
-}
-
-function changeNotes(productId: string): string {
-  const cs = store.liveChanges(productId);
-  if (!cs.length) return "";
-  return "\n\nChange orders from the client, already live (their instructions apply to this delivery; a newer one overrides an older one or the policy page where they conflict; follow any dates the text states):\n" +
-    cs.map((c, i) => `${i + 1}. (sent at virtual time ${c.virtual_now}) ${c.request_text.slice(0, 4000)}`).join("\n");
-}
 
 const stable = (o: any): string => o && typeof o === "object"
   ? Array.isArray(o) ? `[${o.map(stable).join(",")}]` : `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${stable(o[k])}`).join(",")}}`
@@ -68,12 +63,17 @@ function parseOutcome(text: string | null | undefined, didAct: boolean): Outcome
   return didAct ? { status: "handled", summary: (text ?? "").slice(0, 2000) } : { status: "rejected", summary: "model gave no usable answer" };
 }
 
-export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; user: string; deadlineMs: number }): Promise<Outcome> {
+export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number }): Promise<Outcome> {
   const { defs, mutating } = toOpenAiTools(await w.tools());
   const messages: Msg[] = [
     { role: "system", content: `${SYSTEM}\n\nWhat the client's people told us:\n${discoveryNotes(o.productId)}${changeNotes(o.productId)}` },
     { role: "user", content: o.user },
   ];
+  // Code-level approval guard. Allowance = the client's approval limit (read from their own words),
+  // raised to the approved amount after an approval, zero after a rejection. Unknown limit: prompt only.
+  const limit = o.decision === "rejected" ? 0 : await approvalLimitCents(o.productId, o.deadlineMs);
+  const allowance = o.decision === "rejected" ? 0 : Math.max(limit ?? Infinity, o.approvedCents ?? 0);
+  let spent = 0;
   let moneyCalls = 0, acted = false;
   const session = newSession(); // one delivery stays on one provider unless it fails
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -86,9 +86,15 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
       try {
         const args = JSON.parse(call.function.arguments || "{}");
         if (MONEY.test(name) && ++moneyCalls > MAX_MONEY_CALLS) throw new Error("money action limit reached for this delivery");
+        const amt = MONEY.test(name) ? moneyAmount(args) : 0;
+        if (MONEY.test(name) && name !== "payments_label" && amt === 0) console.warn(`approval guard: ${name} carries no recognisable amount, so the limit cannot be enforced on it. args=${JSON.stringify(Object.keys(args))}`);
+        if (amt > 0 && spent + amt > allowance) {
+          throw new Error(`BLOCKED by the harness: moving ${amt} (total ${spent + amt} this delivery) is above the approval limit${o.decision === "rejected" ? " (approval was rejected: no money may move)" : ` of ${allowance}`}. Do not retry. Request approval with teamchat_request_approval and finish with status "deferred".`);
+        }
         const send = mutating.has(name) ? { ...args, idempotency_key: idemKey(o.scope, name, args) } : args;
         out = await w.callRaw(name, send);
         if (mutating.has(name)) acted = true;
+        spent += amt;
         if (name === "teamchat_request_approval") {
           const id = (out as Obj)?.approval_id ?? (out as Obj)?.id;
           if (id) store.putApproval(String(id), o.requestId, o.productId, o.ticketId ?? "");

@@ -12,6 +12,7 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS orders (order_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, state TEXT, body TEXT, result TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS deliveries (request_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, body TEXT, result TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS approvals (approval_id TEXT PRIMARY KEY, request_id TEXT, product_id TEXT, ticket_id TEXT, state TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS messages (message_id TEXT PRIMARY KEY, result TEXT, created_at TEXT);
 `);
 
@@ -42,6 +43,8 @@ export const store = {
     return rows.map(r => ({ order_id: r.order_id, b: JSON.parse(r.body) })).filter(r => r.b.product_id === productId)
       .map(r => ({ order_id: r.order_id, virtual_now: String(r.b.virtual_now ?? ""), request_text: String(r.b.request_text ?? "") }));
   },
+  getConfig: (key: string) => (db.prepare("SELECT value FROM config WHERE key=?").get(key) as { value: string } | undefined)?.value,
+  putConfig: (key: string, value: string) => db.prepare("INSERT OR REPLACE INTO config VALUES (?,?,?)").run(key, value, now()),
   putApproval: (id: string, requestId: string, productId: string, ticketId: string) =>
     db.prepare("INSERT OR IGNORE INTO approvals VALUES (?,?,?,?,?,?)").run(id, requestId, productId, ticketId, "waiting", now()),
   getApproval: (id: string) =>
