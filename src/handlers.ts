@@ -80,7 +80,8 @@ export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
   try {
     w = await World.connect(order.world.mcp_url, order.world.app_token);
     const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
-    const o = await runAgent(w, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000 });
+    const decision = d.decision === "approved" ? "approved" : "rejected"; // anything but an explicit approval moves no money
+    const o = await runAgent(w, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000, decision, approvedCents: Number(d.amount) || 0 });
     return { received: true, ...o };
   } catch (e) {
     return { received: true, error: (e as Error).message };
