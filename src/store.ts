@@ -36,6 +36,12 @@ export const store = {
       if (r.order_id === productId || b.product_id === productId) return { kind: r.kind, world: b.world };
     }
   },
+  /** Change orders already reported live for a product, oldest first. Only these are in force. */
+  liveChanges: (productId: string): { order_id: string; virtual_now: string; request_text: string }[] => {
+    const rows = db.prepare("SELECT order_id, body FROM orders WHERE kind='change' AND state='live' ORDER BY created_at ASC, rowid ASC").all() as Record<string, string>[];
+    return rows.map(r => ({ order_id: r.order_id, b: JSON.parse(r.body) })).filter(r => r.b.product_id === productId)
+      .map(r => ({ order_id: r.order_id, virtual_now: String(r.b.virtual_now ?? ""), request_text: String(r.b.request_text ?? "") }));
+  },
   putApproval: (id: string, requestId: string, productId: string, ticketId: string) =>
     db.prepare("INSERT OR IGNORE INTO approvals VALUES (?,?,?,?,?,?)").run(id, requestId, productId, ticketId, "waiting", now()),
   getApproval: (id: string) =>

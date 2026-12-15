@@ -28,6 +28,13 @@ function discoveryNotes(productId: string): string {
   return lines.map(r => `Q (${r.persona_id}): ${r.question}\nA: ${typeof r.answer === "string" ? r.answer : JSON.stringify(r.answer)}`).join("\n\n").slice(0, 12000) || "(none)";
 }
 
+function changeNotes(productId: string): string {
+  const cs = store.liveChanges(productId);
+  if (!cs.length) return "";
+  return "\n\nChange orders from the client, already live (their instructions apply to this delivery; a newer one overrides an older one or the policy page where they conflict; follow any dates the text states):\n" +
+    cs.map((c, i) => `${i + 1}. (sent at virtual time ${c.virtual_now}) ${c.request_text.slice(0, 4000)}`).join("\n");
+}
+
 const stable = (o: any): string => o && typeof o === "object"
   ? Array.isArray(o) ? `[${o.map(stable).join(",")}]` : `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${stable(o[k])}`).join(",")}}`
   : JSON.stringify(o);
@@ -64,7 +71,7 @@ function parseOutcome(text: string | null | undefined, didAct: boolean): Outcome
 export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; user: string; deadlineMs: number }): Promise<Outcome> {
   const { defs, mutating } = toOpenAiTools(await w.tools());
   const messages: Msg[] = [
-    { role: "system", content: `${SYSTEM}\n\nWhat the client's people told us:\n${discoveryNotes(o.productId)}` },
+    { role: "system", content: `${SYSTEM}\n\nWhat the client's people told us:\n${discoveryNotes(o.productId)}${changeNotes(o.productId)}` },
     { role: "user", content: o.user },
   ];
   let moneyCalls = 0, acted = false;

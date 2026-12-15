@@ -35,7 +35,7 @@ const inflight = new Map<string, Promise<Obj>>();
 async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   const order = store.latestOrderFor(a.product_id);
   if (!order || !isWorldUrl(order.world?.mcp_url)) return { request_id: a.request_id, status: "rejected", summary: "no live world for this product" };
-  const served_by_version = order.kind === "change" ? "1.1.0" : "1.0.0"; // TODO: read from the release record
+  const served_by_version = `1.${store.liveChanges(a.product_id).length}.0`; // 1.0.0 until a change order is live
   const deadlineMs = (ctx.deadlineMs ?? Date.now() + 60_000) - 4000;
   let w: World | undefined;
   try {

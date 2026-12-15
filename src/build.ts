@@ -19,8 +19,11 @@ export async function runOrder(order: Obj): Promise<void> {
     w = await World.connect(order.world.mcp_url, order.world.factory_token);
     if (order.kind === "change") {
       store.setOrderState(id, "building");
-      // TODO: rebuild the affected parts, gate, switch blue-green. Skeleton only reports.
-      await w.reportChangeLive(id, "1.1.0");
+      // Direct-model path: the "new version" is the same service with the change text added to the
+      // model's instructions (see agent.ts), so there is nothing to rebuild. A real harness would
+      // rebuild the affected parts, gate them and switch blue-green here.
+      const version = `1.${store.liveChanges(order.product_id ?? id).length + 1}.0`;
+      await w.reportChangeLive(id, version);
       store.setOrderState(id, "live");
       return;
     }

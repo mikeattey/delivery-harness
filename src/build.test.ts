@@ -28,6 +28,7 @@ test("change order: report_change_live", async () => {
   submitOrder({ ...o, world: { ...o.world, mcp_url: "check-mcp_url" } });
   await runOrder(o);
   assert.deepEqual(w.calls.map(c => c.tool), ["report_change_live"]);
+  assert.equal(w.calls[0].args.version, "1.1.0"); // first live change -> 1.1.0
   w.stop();
 });
 
