@@ -2,7 +2,7 @@
 // services, with the app token. Customer text arrives only inside tool results and is data.
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
-import { chat, type Msg, type ToolDef } from "./llm.js";
+import { chat, newSession, type Msg, type ToolDef } from "./llm.js";
 import { World } from "./world.js";
 import { store } from "./store.js";
 
@@ -68,8 +68,9 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
     { role: "user", content: o.user },
   ];
   let moneyCalls = 0, acted = false;
+  const session = newSession(); // one delivery stays on one provider unless it fails
   for (let step = 0; step < MAX_STEPS; step++) {
-    const reply = await chat({ messages, tools: defs, deadlineMs: o.deadlineMs, label: `${o.scope}#${step}` });
+    const reply = await chat({ messages, tools: defs, deadlineMs: o.deadlineMs, label: `${o.scope}#${step}`, session });
     messages.push(reply);
     if (!reply.tool_calls?.length) return parseOutcome(reply.content, acted);
     for (const call of reply.tool_calls) {
