@@ -9,6 +9,7 @@ Front door for the Sim Hours Factory contract v1, over the Relay transport.
     npm test
     npm run probe      # check each model provider: key, tool call, tool-result round-trip
     npm run simulate   # rehearse the whole Sim Hours factory flow locally (no run used, no network)
+    npm run simulate:real   # same rehearsal but with the real model from .env (fake shop, uses free-tier requests)
 
 ## Git flow
 

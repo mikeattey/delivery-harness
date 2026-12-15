@@ -202,3 +202,17 @@ test("prefetch: the policy is cached per product, so a second delivery does not 
   assert.equal(t.world.calls.filter(c => c.tool === "policy_read").length, 1);
   t.done();
 });
+
+test("a failed refund is never reported as handled, even if the model claims success", async () => {
+  const t = await setup([
+    { message: toolCall("c1", "helpdesk_get_ticket", { ticket_id: "T1" }) },
+    { message: toolCall("c2", "payments_refund", { order_id: "O1", line: "made-up", amount: 42 }) },
+    { message: toolCall("c3", "helpdesk_reply", { ticket_id: "T1", message: "Your refund was issued." }) },
+    { message: finalJson("handled", "refunded 42") },
+  ]);
+  t.world.failRefund.n = 1;
+  const r = await deliver(t.d(`q-${Date.now()}fail`));
+  assert.equal(r.status, "rejected");
+  assert.match(String(r.summary), /money action failed/);
+  t.done();
+});

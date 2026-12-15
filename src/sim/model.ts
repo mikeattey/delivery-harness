@@ -15,7 +15,10 @@ function extractLimit(notes: string) {
   return m ? { limit_cents: Number(m[1].replace(/,/g, "")) * 100, evidence: last!.trim() } : { limit_cents: null, evidence: "" };
 }
 
-export function decide(messages: M[]): object {
+export function decide(all: M[]): object {
+  // the harness may pre-read the order; the scripted model ignores that exchange
+  const skip = new Set(all.filter(m => m.tool_calls?.some(c => c.function.name === "payments_get_order")).flatMap(m => m.tool_calls!.map(c => c.id)));
+  const messages = all.filter(m => !(m.tool_calls?.some(c => skip.has(c.id)) || (m.tool_call_id && skip.has(m.tool_call_id))));
   const sys = String(messages[0]?.content ?? ""), user = String(messages[1]?.content ?? "");
   if (sys.includes("extract one number")) return { role: "assistant", content: JSON.stringify(extractLimit(user)) };
   const steps = messages.filter(m => m.role === "assistant" && m.tool_calls?.length);
