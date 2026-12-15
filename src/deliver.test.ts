@@ -126,7 +126,7 @@ test("guard: a refund over the limit (read from the client's own words) is block
   assert.equal(r.status, "handled");
   const refunds = t.world.calls.filter(c => c.tool === "payments_refund");
   assert.equal(refunds.length, 1); assert.equal(refunds[0].args.amount, 20000); // 30000 never reached the world
-  assert.match(String(t.llm.requests[3].messages.filter((m: any) => m.role === "tool")[0].content), /BLOCKED by the harness/);
+  assert.ok(t.llm.requests[3].messages.some((m: any) => m.role === "tool" && /BLOCKED by the harness/.test(String(m.content))));
   t.done();
 });
 
@@ -164,4 +164,41 @@ test("guard: after an approval the approved amount may move; after a rejection n
   };
   const a = await mk("approved"); assert.equal(a.t.world.calls.filter(c => c.tool === "payments_refund").length, 1); a.t.done();
   const r = await mk("rejected"); assert.equal(r.t.world.calls.filter(c => c.tool === "payments_refund").length, 0); r.t.done();
+});
+
+
+// ---- prefetch: policy and ticket read in code ----
+test("prefetch: the harness reads the policy and the ticket; the ticket reaches the model as a tool result with the Gemini dummy signature", async () => {
+  const t = await setup([{ message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${Date.now()}p1`));
+  const req = t.llm.requests[0].messages;
+  assert.match(String(req[0].content), /R1: refunds within 30 days/);            // policy pages are in the system prompt
+  assert.match(String(req[0].content), /without a leading #/);                    // platform notes from the Sim Hours guide
+  assert.match(String(req[0].content), /top-level text field/);
+  assert.equal(req[2].role, "assistant");
+  assert.equal(req[2].tool_calls[0].function.name, "helpdesk_get_ticket");
+  assert.equal(req[2].tool_calls[0].extra_content.google.thought_signature, "skip_thought_signature_validator");
+  assert.equal(req[3].role, "tool"); assert.match(String(req[3].content), /Please refund order O1/);
+  assert.ok(!JSON.stringify(req.slice(0, 2)).includes("Please refund order O1"));  // never in system or user text
+  const names = t.world.calls.map(c => c.tool);
+  assert.equal(names.filter(n => n === "helpdesk_get_ticket").length, 1);        // fetched once, in code
+  assert.equal(names.filter(n => n === "policy_list").length, 1); assert.equal(names.filter(n => n === "policy_read").length, 1);
+  t.done();
+});
+
+test("prefetch: a help-desk outage is retried in code and the model never sees it", async () => {
+  const t = await setup([{ message: finalJson("handled", "ok") }]);
+  t.world.fail503.n = 2;
+  const r = await deliver(t.d(`q-${Date.now()}p2`));
+  assert.equal(r.status, "handled");
+  assert.equal(t.world.calls.filter(c => c.tool === "helpdesk_get_ticket").length, 3); // 2 failures + 1 success
+  assert.ok(!JSON.stringify(t.llm.requests[0].messages).includes("503"));
+  t.done();
+});
+
+test("prefetch: the policy is cached per product, so a second delivery does not read it again", async () => {
+  const t = await setup([{ message: finalJson("handled", "a") }, { message: finalJson("handled", "b") }]);
+  await deliver(t.d(`q-${Date.now()}p3`)); await deliver(t.d(`q-${Date.now()}p4`, "T2"));
+  assert.equal(t.world.calls.filter(c => c.tool === "policy_read").length, 1);
+  t.done();
 });

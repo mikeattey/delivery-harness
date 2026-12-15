@@ -14,7 +14,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 export type Msg = {
   role: "system" | "user" | "assistant" | "tool";
   content?: string | null;
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }[];
   tool_call_id?: string;
 };
 export type ToolDef = { type: "function"; function: { name: string; description?: string; parameters: object } };
