@@ -1,6 +1,7 @@
 // The four Factory contract v1 tools. Shapes follow the Sim Hours contract guide (read 15 Dec).
 // Each handler is idempotent: orders on order_id, deliveries on request_id.
 import { store } from "./store.js";
+import { startOrder } from "./build.js";
 
 type Obj = Record<string, any>;
 
@@ -16,8 +17,7 @@ export function submitOrder(a: Obj) {
   if (prior) return JSON.parse(prior.result); // repeat: same answer, no second order
   const result = { accepted: true, product_id: a.kind === "change" ? a.product_id ?? a.order_id : a.order_id, message: "queued" };
   store.putOrder(a.order_id, a.run_id, a.kind, a, result);
-  // TODO: start discovery/build here. Only call world.mcp_url when it starts with "https://"
-  // (Check contract sends a synthetic URL).
+  startOrder(a); // background; ignores the synthetic mcp_url sent by Check contract
   return result;
 }
 
