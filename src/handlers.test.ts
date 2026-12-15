@@ -10,8 +10,8 @@ test("submit_order idempotent", () => {
   assert.deepEqual(a, b); assert.equal(a.accepted, true);
   assert.equal(orderStatus({ order_id: order.order_id }).state, "queued");
 });
-test("deliver idempotent on request_id", () => {
+test("deliver idempotent on request_id", async () => {
   const d = { product_id: "p", request_id: `q-${Date.now()}`, kind: "ticket.created", virtual_now: "x", payload: {} };
-  assert.deepEqual(deliver(d), deliver(d));
+  assert.deepEqual(await deliver(d), await deliver(d));
 });
-test("deliver rejects missing fields", () => assert.equal(deliver({ request_id: "z" }).status, "rejected"));
+test("deliver rejects missing fields", async () => assert.equal((await deliver({ request_id: "z" })).status, "rejected"));

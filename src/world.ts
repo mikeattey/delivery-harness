@@ -51,6 +51,17 @@ export class World {
     return out;
   }
 
+  /** Tools this token may call, with JSON schemas (the app token sees the live services). */
+  async tools() { return (await this.client.listTools()).tools; }
+  /** Call any tool by its exact name. Throws on isError. */
+  async callRaw(name: string, args: Obj): Promise<any> {
+    const r: any = await this.client.callTool({ name, arguments: args });
+    const text = r.content?.find((c: any) => c.type === "text")?.text;
+    const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
+    if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);
+    return out;
+  }
+
   view() { return this.call("view", {}); }
   askPerson(personaId: string, question: string) {
     return this.call("ask_person", { persona_id: personaId, question: question.slice(0, 500) });
