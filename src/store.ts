@@ -7,6 +7,7 @@ db.exec(`
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS orders (order_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, state TEXT, body TEXT, result TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS deliveries (request_id TEXT PRIMARY KEY, product_id TEXT, kind TEXT, body TEXT, result TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS approvals (approval_id TEXT PRIMARY KEY, request_id TEXT, product_id TEXT, ticket_id TEXT, state TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS messages (message_id TEXT PRIMARY KEY, result TEXT, created_at TEXT);
 `);
 
@@ -23,6 +24,21 @@ export const store = {
     db.prepare("SELECT * FROM deliveries WHERE request_id=?").get(id) as Record<string, string> | undefined,
   putDelivery: (id: string, productId: string, kind: string, body: unknown, result: unknown) =>
     db.prepare("INSERT INTO deliveries VALUES (?,?,?,?,?,?)").run(id, productId, kind, JSON.stringify(body), JSON.stringify(result), now()),
+  /** Newest order (new product or change) for a product: its world and kind. */
+  latestOrderFor: (productId: string): { kind: string; world: any } | undefined => {
+    const rows = db.prepare("SELECT order_id, kind, body FROM orders ORDER BY created_at DESC LIMIT 200").all() as Record<string, string>[];
+    for (const r of rows) {
+      const b = JSON.parse(r.body);
+      if (r.order_id === productId || b.product_id === productId) return { kind: r.kind, world: b.world };
+    }
+  },
+  putApproval: (id: string, requestId: string, productId: string, ticketId: string) =>
+    db.prepare("INSERT OR IGNORE INTO approvals VALUES (?,?,?,?,?,?)").run(id, requestId, productId, ticketId, "waiting", now()),
+  getApproval: (id: string) =>
+    db.prepare("SELECT * FROM approvals WHERE approval_id=?").get(id) as Record<string, string> | undefined,
+  /** True only for the first caller: a duplicate approval.decided event gets false. */
+  claimApproval: (id: string) =>
+    Number(db.prepare("UPDATE approvals SET state='decided' WHERE approval_id=? AND state='waiting'").run(id).changes) === 1,
   getMessage: (id: string) =>
     db.prepare("SELECT result FROM messages WHERE message_id=?").get(id) as { result: string } | undefined,
   putMessage: (id: string, result: unknown) =>

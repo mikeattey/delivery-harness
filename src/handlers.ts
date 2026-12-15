@@ -1,9 +1,12 @@
-// The four Factory contract v1 tools. Shapes follow the Sim Hours contract guide (read 15 Dec).
-// Each handler is idempotent: orders on order_id, deliveries on request_id.
+// The four Factory contract v1 tools plus webhook handling. Shapes follow the Sim Hours contract guide.
+// Each handler is idempotent: orders on order_id, deliveries on request_id (including while in flight).
 import { store } from "./store.js";
 import { startOrder } from "./build.js";
+import { World, isWorldUrl } from "./world.js";
+import { runAgent } from "./agent.js";
 
 type Obj = Record<string, any>;
+export type Ctx = { deadlineMs?: number };
 
 export function describe() {
   return { contract_version: "1", name: "delivery-harness", version: "0.1.0" };
@@ -27,19 +30,64 @@ export function orderStatus(a: Obj) {
   return { state: o.state, stage: "skeleton" };
 }
 
-export function deliver(a: Obj) {
+const inflight = new Map<string, Promise<Obj>>();
+
+async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
+  const order = store.latestOrderFor(a.product_id);
+  if (!order || !isWorldUrl(order.world?.mcp_url)) return { request_id: a.request_id, status: "rejected", summary: "no live world for this product" };
+  const served_by_version = order.kind === "change" ? "1.1.0" : "1.0.0"; // TODO: read from the release record
+  const deadlineMs = (ctx.deadlineMs ?? Date.now() + 60_000) - 4000;
+  let w: World | undefined;
+  try {
+    w = await World.connect(order.world.mcp_url, order.world.app_token);
+    const user = `Delivery kind: ${a.kind}\nvirtual_now: ${a.virtual_now}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
+    const o = await runAgent(w, { scope: a.request_id, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, user, deadlineMs });
+    return { request_id: a.request_id, ...o, served_by_version };
+  } catch (e) {
+    return { request_id: a.request_id, status: "rejected", summary: `could not handle: ${(e as Error).message}`.slice(0, 2000), served_by_version };
+  } finally { await w?.close().catch(() => {}); }
+}
+
+export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {
   for (const k of ["product_id", "request_id", "kind", "virtual_now", "payload"]) {
     if (a?.[k] === undefined) return { request_id: a?.request_id ?? "", status: "rejected", summary: `missing ${k}` };
   }
   const prior = store.getDelivery(a.request_id);
-  if (prior) return JSON.parse(prior.result); // same request_id: return the first result, change nothing
-  // TODO: route to the live version. Skeleton rejects so nothing is silently dropped.
-  const result = { request_id: a.request_id, status: "rejected", summary: "not implemented yet" };
-  store.putDelivery(a.request_id, a.product_id, a.kind, a, result);
-  return result;
+  if (prior) return JSON.parse(prior.result); // same request_id: the first result, no new action
+  let p = inflight.get(a.request_id);
+  if (!p) { // a retry that arrives while the first run is still going joins it
+    p = doDeliver(a, ctx).then(r => {
+      // A rejection is not cached, so the one allowed retry can try again; actions are already
+      // protected by deterministic idempotency keys.
+      if (r.status !== "rejected") store.putDelivery(a.request_id, a.product_id, a.kind, a, r);
+      return r;
+    }).finally(() => inflight.delete(a.request_id));
+    inflight.set(a.request_id, p);
+  }
+  return p;
 }
 
-export const tools: Record<string, (a: Obj) => unknown> = {
+/** Webhooks (relay kind "webhook"). Envelope: { type, timestamp, data }. Item field names are unverified. */
+export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
+  if (envelope?.type !== "approval.decided") return { received: true };
+  const d = envelope.data ?? {};
+  const ap = store.getApproval(String(d.approval_id));
+  if (!ap) return { received: true, note: "unknown approval" };
+  if (!store.claimApproval(ap.approval_id)) return { received: true, duplicate: true }; // duplicate event: do nothing
+  const order = store.latestOrderFor(ap.product_id);
+  if (!order || !isWorldUrl(order.world?.mcp_url)) return { received: true, note: "no live world" };
+  let w: World | undefined;
+  try {
+    w = await World.connect(order.world.mcp_url, order.world.app_token);
+    const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
+    const o = await runAgent(w, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000 });
+    return { received: true, ...o };
+  } catch (e) {
+    return { received: true, error: (e as Error).message };
+  } finally { await w?.close().catch(() => {}); }
+}
+
+export const tools: Record<string, (a: Obj, ctx: Ctx) => unknown | Promise<unknown>> = {
   describe: () => describe(),
   submit_order: submitOrder,
   order_status: orderStatus,

@@ -7,7 +7,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { appendFileSync } from "node:fs";
-import { tools, describe } from "./handlers.js";
+import { tools, describe, webhook } from "./handlers.js";
 import { store } from "./store.js";
 
 const log = (o: unknown) => appendFileSync("logs/relay-items.jsonl", JSON.stringify(o) + "\n");
@@ -19,15 +19,17 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   try { return text ? JSON.parse(text) : r; } catch { return text ?? r; }
 }
 
-function handle(item: any): { output?: unknown; error?: { code: string } } {
+async function handle(item: any): Promise<{ output?: unknown; error?: { code: string } }> {
+  const ctx = { deadlineMs: Number(item.deadline_ms) || undefined };
   const kind = item.kind ?? item.type;
   if (kind === "health" || kind === "probe") return { output: describe() };
   if (kind === "call") {
     const fn = tools[item.tool];
     if (!fn) return { error: { code: "unknown_tool" } };
-    return { output: fn(item.args ?? {}) };
+    return { output: await fn(item.args ?? {}, ctx) };
   }
-  if (kind === "webhook") return { output: { received: true } }; // TODO approval.decided, refund.settled
+  // Webhook item fields are unverified: accept the envelope in args or body.
+  if (kind === "webhook") return { output: await webhook(item.args?.body ?? item.args ?? item.body ?? {}, ctx) };
   return { error: { code: "unsupported_kind" } };
 }
 
@@ -44,12 +46,20 @@ export async function runRelay(url: string, key: string, signal: AbortSignal) {
     log({ at: new Date().toISOString(), item });
     const id = item.message_id;
     await call(client, "endpoint_inbox_ack", { message_id: id });
-    // Re-offered items (no ack in 30 s) carry the same message_id: reuse the first reply.
-    const seen = store.getMessage(id);
-    const reply = seen ? JSON.parse(seen.result) : handle(item);
-    if (!seen) store.putMessage(id, reply);
-    const out = await call(client, "endpoint_reply", { message_id: id, ...reply });
-    console.log(item.kind ?? item.type, id, "->", out?.status);
+    // Handle in the background so a slow delivery never blocks the next item (deadlines run from sent time).
+    void (async () => {
+      try {
+        // Re-offered items (no ack in 30 s) carry the same message_id: reuse the first reply.
+        const seen = store.getMessage(id);
+        let reply = seen ? JSON.parse(seen.result) : undefined;
+        if (!reply) {
+          try { reply = await handle(item); } catch (e) { reply = { error: { code: "internal_error" } }; log({ id, error: (e as Error).message }); }
+          store.putMessage(id, reply);
+        }
+        const out = await call(client, "endpoint_reply", { message_id: id, ...reply });
+        console.log(item.kind ?? item.type, item.tool ?? "", id, "->", out?.status);
+      } catch (e) { console.error("reply failed", id, (e as Error).message); }
+    })();
   }
   await client.close();
 }
