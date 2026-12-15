@@ -6,11 +6,15 @@
 // Every raw item is still appended to logs/relay-items.jsonl.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { tools, describe, webhook } from "./handlers.js";
 import { store } from "./store.js";
 
-const log = (o: unknown) => appendFileSync("logs/relay-items.jsonl", JSON.stringify(o) + "\n");
+const log = (o: unknown) => {
+  const dir = process.env.LOG_DIR ?? "logs";
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(`${dir}/relay-items.jsonl`, JSON.stringify(o) + "\n");
+};
 
 async function call(client: Client, name: string, args: Record<string, unknown>) {
   const r: any = await client.callTool({ name, arguments: args });
