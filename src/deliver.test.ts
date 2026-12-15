@@ -82,3 +82,26 @@ test("approval flow: request approval, defer, then duplicate approval.decided ac
   assert.equal(t.world.calls.filter(x => x.tool === "payments_refund").length, 1);
   t.done();
 });
+
+test("change order: before it is live deliveries use v1.0.0 and the old rules; after it is live the change text reaches the model and the version moves", async () => {
+  const t = await setup([
+    { message: finalJson("handled", "before") },
+    { message: finalJson("handled", "after") },
+  ]);
+  const world = { mcp_url: "x", factory_token: "f", app_token: "a" };
+  const cid = `${t.pid}-chg`;
+  // reuse the world url of the base order
+  const base = store.latestOrderFor(t.pid)!.world;
+  store.putOrder(cid, "r", "change", { order_id: cid, product_id: t.pid, virtual_now: "2026-12-15T12:00:00Z", request_text: "Holiday returns: 45-day window for Nov 15 to Dec 31. Approval limit is now $150.", world: base }, {});
+  // change order received but still building: not in force
+  const before = await deliver(t.d(`q-${Date.now()}f1`));
+  assert.equal(before.served_by_version, "1.0.0");
+  assert.ok(!JSON.stringify(t.llm.requests[0].messages[0]).includes("45-day"));
+  // reported live: in force
+  store.setOrderState(cid, "live");
+  const after = await deliver(t.d(`q-${Date.now()}f2`));
+  assert.equal(after.served_by_version, "1.1.0");
+  const sys = String(t.llm.requests[1].messages[0].content);
+  assert.match(sys, /45-day window/); assert.match(sys, /Approval limit is now \$150/);
+  void world; t.done();
+});
