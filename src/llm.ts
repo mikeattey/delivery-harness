@@ -96,7 +96,8 @@ export async function chat(opts: { messages: Msg[]; tools: ToolDef[]; deadlineMs
       const wait = Number.isFinite(ra) && res.headers.get("retry-after") !== null ? ra * 1000 : res.status === 429 ? 10_000 : 5_000;
       p.downUntil = Date.now() + wait;
       failures.push(`${p.name}: ${res.status}`);
-      ledger({ label: opts.label, provider: p.name, model: p.model, ms: Date.now() - t0, status: res.status, cooldown_ms: wait });
+      const errBody = (await res.text().catch(() => "")).slice(0, 300);
+      ledger({ label: opts.label, provider: p.name, model: p.model, ms: Date.now() - t0, status: res.status, cooldown_ms: wait, error: errBody });
       continue;
     }
     if (!res.ok) {

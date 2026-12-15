@@ -77,6 +77,9 @@ export class SimWorld {
       return text(this.once(a.idempotency_key, () => { this.tickets.get(a.ticket_id)?.replies.push(a.message); return { ok: true }; })); });
     s.tool("helpdesk_set_status", { ticket_id: z.string(), status: z.string(), idempotency_key: idem }, async a => { this.rec("helpdesk_set_status", a);
       return text(this.once(a.idempotency_key, () => { const t = this.tickets.get(a.ticket_id); if (t) t.status = a.status; return { ok: true }; })); });
+    s.tool("payments_get_order", { order_id: z.string() }, async a => { this.rec("payments_get_order", a);
+      const lines = [...this.paid.entries()].filter(([k]) => k.startsWith(`${a.order_id}:`)).map(([k, paid]) => ({ line_id: k.split(":")[1], paid_cents: paid, refunded_cents: this.refunded.get(k) ?? 0 }));
+      return lines.length ? text({ order_id: a.order_id, currency: "USD", lines }) : fail("order_not_found"); });
     s.tool("payments_refund", { order_id: z.string(), line: z.string(), amount: z.number(), idempotency_key: idem }, async a => { this.rec("payments_refund", a);
       if (this.idem.has(a.idempotency_key)) return text(this.idem.get(a.idempotency_key));
       const key = `${a.order_id}:${a.line}`, paid = this.paid.get(key) ?? 0, done = this.refunded.get(key) ?? 0;
