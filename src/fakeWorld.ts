@@ -13,7 +13,7 @@ export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; 
   const build = () => {
     const s = new McpServer({ name: "fake-world", version: "0" });
     s.tool("view", {}, async () => { calls.push({ tool: "view", args: {} });
-      return text({ brief: "refund desk", people: [{ id: "rosa", display_name: "Rosa", role: "ops", suggested_questions: ["What is the refund window?", "Who approves large refunds?", "extra"] }], phase: "order" }); });
+      return text({ ok: true, data: { scenario: { instruction_md: "refund desk" }, personas: [{ id: "rosa", display_name: "Rosa", role: "ops", suggested_questions: ["What is the refund window?", "Who approves large refunds?", "extra"] }] } }); });
     s.tool("ask_person", { persona_id: z.string(), question: z.string().max(500) }, async (args) => { calls.push({ tool: "ask_person", args });
       return text({ answer: "30 days" }); });
     s.tool("mark_build_complete", { order_id: z.string(), release: z.object({ version: z.string() }).passthrough() }, async (args) => { calls.push({ tool: "mark_build_complete", args });
@@ -26,7 +26,8 @@ export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; 
     s.tool("policy_read", { page: z.string() }, async (args) => { calls.push({ tool: "policy_read", args }); return text({ text: "R1: refunds within 30 days. Approval needed above $250." }); });
     s.tool("helpdesk_get_ticket", { ticket_id: z.string() }, async (args) => { calls.push({ tool: "helpdesk_get_ticket", args });
       if (fail503.n > 0) { fail503.n--; return { isError: true, content: [{ type: "text" as const, text: "503 service unavailable" }] }; }
-      return text({ ticket_id: args.ticket_id, ticket: {}, text: ticketText.v, replies: [], merged_into: null }); });
+      return text({ ticket_id: args.ticket_id, ticket: { customer: "cust-1", id: args.ticket_id }, text: ticketText.v, replies: [], merged_into: null }); });
+    s.tool("helpdesk_customer_returns", { customer: z.string(), days: z.number().optional() }, async (args) => { calls.push({ tool: "helpdesk_customer_returns", args }); return text({ customer: args.customer, returns: [] }); });
     s.tool("payments_refund", { order_id: z.string(), amount: z.number(), reason: z.string().optional(), idempotency_key: idem }, async (args) => { calls.push({ tool: "payments_refund", args }); if (failRefund.n > 0) { failRefund.n--; return { isError: true, content: [{ type: "text" as const, text: "refused: payments brownout" }] }; } return text({ refund_id: "rf1", status: "pending" }); });
     s.tool("helpdesk_set_status", { ticket_id: z.string(), status: z.string(), idempotency_key: idem }, async (args) => { calls.push({ tool: "helpdesk_set_status", args }); return text({ ok: true }); });
     s.tool("teamchat_request_approval", { channel: z.string(), subject: z.string(), amount: z.number(), idempotency_key: idem }, async (args) => { calls.push({ tool: "teamchat_request_approval", args }); return text({ approval_id: "ap-" + args.subject }); });

@@ -6,7 +6,16 @@ import { World } from "./world.js";
 import { store } from "./store.js";
 import { discoveryNotes, changeNotes } from "./context.js";
 import { approvalLimitCents } from "./limits.js";
-import { argName, loadPolicy, readWithRetry, SKIP_SIGNATURE } from "./prefetch.js";
+import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from "./prefetch.js";
+import { appendFileSync, mkdirSync } from "node:fs";
+
+/** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
+function logAction(productId: string, rec: Obj) {
+  try {
+    mkdirSync("data/actions", { recursive: true });
+    appendFileSync(`data/actions/${productId}.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
+  } catch { /* evidence file only */ }
+}
 
 type Obj = Record<string, any>;
 export type Outcome = { status: "handled" | "deferred" | "rejected"; summary: string };
@@ -81,7 +90,8 @@ function parseOutcome(text: string | null | undefined, didAct: boolean): Outcome
 export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; orderId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number }): Promise<Outcome> {
   const tools = await w.tools();
   const { defs, mutating } = toOpenAiTools(tools);
-  const policy = await loadPolicy(w, tools, `${o.productId}|${store.liveChanges(o.productId).length}`);
+  const policyKey = `${o.productId}|${store.liveChanges(o.productId).length}`;
+  const policy = await loadPolicy(w, tools, policyKey);
   const messages: Msg[] = [
     { role: "system", content: `${SYSTEM}\n\nWhat the client's people told us:\n${discoveryNotes(o.productId)}${changeNotes(o.productId)}${policy ? `\n\nThe client's policy pages (read by the harness):\n${policy}` : ""}` },
     { role: "user", content: o.user },
@@ -100,6 +110,20 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
       messages.push({ role: "tool", tool_call_id: `pre-${i}`, content: (typeof result === "string" ? result : JSON.stringify(result)).slice(0, 8000) });
     } catch { /* the model can still call the tool itself and will see the error */ }
   }
+  // The customer's recent returns (a policy rule may depend on how many there were): read in code as well.
+  const returnsTool = tools.find(t => t.name === "helpdesk_customer_returns");
+  try {
+    const t0 = messages.find(m => m.role === "tool" && m.tool_call_id === "pre-0")?.content;
+    const customer = t0 ? (JSON.parse(t0)?.ticket?.customer ?? JSON.parse(t0)?.customer) : undefined;
+    if (returnsTool && customer && !mutating.has(returnsTool.name)) {
+      const props = Object.keys((returnsTool as any).inputSchema?.properties ?? {});
+      const args: Obj = { [argName(returnsTool, "customer")]: customer };
+      if (props.includes("days")) args.days = 90;
+      const result = await readWithRetry(w, returnsTool.name, args);
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: "pre-returns", type: "function", function: { name: returnsTool.name, arguments: JSON.stringify(args) }, extra_content: SKIP_SIGNATURE }] });
+      messages.push({ role: "tool", tool_call_id: "pre-returns", content: (typeof result === "string" ? result : JSON.stringify(result)).slice(0, 4000) });
+    }
+  } catch { /* best effort: the model can still call it */ }
   // Code-level approval guard. Allowance = the client's approval limit (read from their own words),
   // raised to the approved amount after an approval, zero after a rejection. Unknown limit: prompt only.
   const limit = o.decision === "rejected" ? 0 : await approvalLimitCents(o.productId, o.deadlineMs);
@@ -137,7 +161,9 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         // wording the model chose this time: a second attempt with different numbers must replay the first, not pay again.
         const keyed = MONEY.test(name) ? { order_id: args.order_id ?? args.orderId ?? args.order ?? "" } : args;
         const send = mutating.has(name) ? { ...args, idempotency_key: idemKey(o.scope, name, keyed) } : args;
-        out = await w.callRaw(name, send);
+        const cachedPolicy = name === "policy_list" || name === "policy_read" ? policyAnswer(policyKey, name, args) : undefined;
+        out = cachedPolicy !== undefined ? cachedPolicy : await w.callRaw(name, send);
+        if (mutating.has(name) || /^(helpdesk_customer_returns|payments_find_orders)$/.test(name)) logAction(o.productId, { ticket: o.ticketId, tool: name, args, result: JSON.stringify(out).slice(0, 500) });
         if (name === "helpdesk_get_ticket") noteTicket(out);
         if (mutating.has(name)) acted = true;
         spent += amt;
@@ -148,6 +174,7 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         if (MONEY.test(name)) failedMoney.delete(name);
       } catch (e) {
         out = { error: (e as Error).message };
+        logAction(o.productId, { ticket: o.ticketId, tool: name, error: (e as Error).message.slice(0, 300) });
         if (MONEY.test(name) && !/^BLOCKED by the harness/.test((e as Error).message)) failedMoney.add(name);
       }
       messages.push({ role: "tool", tool_call_id: call.id, content: (typeof out === "string" ? out : JSON.stringify(out)).slice(0, 8000) });

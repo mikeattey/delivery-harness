@@ -47,7 +47,7 @@ export class SimWorld {
     const s = new McpServer({ name: "sim-world", version: "0" });
     const idem = z.string();
     if (role === "factory") {
-      s.tool("view", {}, async () => { this.rec("view", {}); return text({ brief: "Refund desk for a small retailer.", people: PEOPLE.map(({ answers, ...p }) => p), phase: "order", virtual_now: "2026-12-14T08:00:00Z" }); });
+      s.tool("view", {}, async () => { this.rec("view", {}); return text({ ok: true, data: { run: { clock: "09:00", phase: { id: "order" } }, scenario: { id: "sim", instruction_md: "Refund desk for a small retailer." }, personas: PEOPLE.map(({ answers, ...p }) => p) } }); });
       s.tool("ask_person", { persona_id: z.string(), question: z.string().max(500) }, async a => {
         this.rec("ask_person", a); this.asked.push(a);
         const p = PEOPLE.find(x => x.id === a.persona_id); if (!p) return fail("unknown persona");

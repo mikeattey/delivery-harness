@@ -3,9 +3,11 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { World, isWorldUrl } from "./world.js";
 import { store } from "./store.js";
+import { personasOf, followUpQuestions, digestOf, type Qa } from "./discovery.js";
 
 type Obj = Record<string, any>;
-const MAX_QUESTIONS = Number(process.env.MAX_QUESTIONS ?? 8); // hard cap is 60 per order
+const MAX_QUESTIONS = Number(process.env.MAX_QUESTIONS ?? 30); // hard cap is 60 per order
+const ROUNDS = Number(process.env.FOLLOWUP_ROUNDS ?? 2);
 
 const transcript = (orderId: string, rec: Obj) => {
   mkdirSync("data/conversations", { recursive: true });
@@ -30,15 +32,32 @@ export async function runOrder(order: Obj): Promise<void> {
     store.setOrderState(id, "discovering");
     const brief = await w.view();
     transcript(id, { tool: "view", output: brief });
-    let asked = 0;
-    for (const p of brief?.people ?? []) {
-      for (const q of (p.suggested_questions ?? []).slice(0, 2)) {
-        if (asked >= MAX_QUESTIONS) break;
-        const answer = await w.askPerson(p.id, q);
-        transcript(id, { tool: "ask_person", persona_id: p.id, question: q, answer });
-        asked++;
+    const people = personasOf(brief);
+    const qa: Qa[] = [], seen = new Set<string>();
+    const ask = async (persona_id: string, question: string) => {
+      try {
+        const answer = await w!.askPerson(persona_id, question);
+        qa.push({ persona_id, question, answer });
+        transcript(id, { tool: "ask_person", persona_id, question, answer });
+      } catch (e) { transcript(id, { tool: "ask_person_failed", persona_id, question, error: (e as Error).message }); }
+    };
+    // 1. the people's own suggested questions, each person in parallel
+    await Promise.all(people.map(async p => {
+      for (const q of (p.suggested_questions ?? [])) {
+        if (qa.length >= MAX_QUESTIONS) break;
+        seen.add(String(q).toLowerCase());
+        await ask(String(p.id), String(q));
       }
+    }));
+    // 2. follow-ups the model writes from what it has heard so far
+    for (let round = 0; round < ROUNDS && qa.length < MAX_QUESTIONS; round++) {
+      const next = await followUpQuestions(brief, people, qa, seen, Math.min(12, MAX_QUESTIONS - qa.length));
+      if (!next.length) break;
+      await Promise.all(next.map(q => ask(q.persona_id, q.question)));
     }
+    const digest = await digestOf(qa);
+    if (digest) transcript(id, { tool: "digest", text: digest });
+    transcript(id, { tool: "discovery_done", asked: qa.length, people: people.length });
     store.setOrderState(id, "building");
     await w.markBuildComplete(id, {
       product_id: id, // always set explicitly so deliveries and change orders match

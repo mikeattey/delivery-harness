@@ -255,3 +255,37 @@ test("a refund larger than the customer asked for is blocked in code", async () 
   assert.equal(r.status, "handled");
   t.done();
 });
+
+test("the model's own policy_list/policy_read calls are answered from the harness's copy, with no extra world call", async () => {
+  const t = await setup([
+    { message: toolCall("c1", "policy_list", {}) },
+    { message: toolCall("c2", "policy_read", { page: "returns" }) },
+    { message: finalJson("handled", "read the policy") },
+  ]);
+  const r = await deliver(t.d(`q-${Date.now()}pol`));
+  assert.equal(r.status, "handled");
+  assert.equal(t.world.calls.filter(c => c.tool === "policy_list").length, 1); // only the harness's own read
+  assert.equal(t.world.calls.filter(c => c.tool === "policy_read").length, 1);
+  const toolMsgs = t.llm.requests.at(-1).messages.filter((m: any) => m.role === "tool").map((m: any) => String(m.content));
+  assert.ok(toolMsgs.some((m: string) => m.includes("R1: refunds within 30 days"))); // the model still got the page text
+  t.done();
+});
+
+test("deliveries that arrive together read the policy once, not once each", async () => {
+  const t = await setup([
+    { message: finalJson("handled", "a") }, { message: finalJson("handled", "b") }, { message: finalJson("handled", "c") },
+  ]);
+  const ids = ["x", "y", "z"].map(s => `q-${Date.now()}${s}`);
+  await Promise.all(ids.map((id, i) => deliver({ ...t.d(id, `T${i + 1}`), payload: { ticket_id: `T${i + 1}`, order_id: `O${i + 1}` } })));
+  assert.equal(t.world.calls.filter(c => c.tool === "policy_read").length, 1);
+  t.done();
+});
+
+test("the customer's return history is read in code and handed to the model", async () => {
+  const t = await setup([{ message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${Date.now()}ret`));
+  const call = t.world.calls.find(c => c.tool === "helpdesk_customer_returns");
+  assert.deepEqual(call?.args, { customer: "cust-1", days: 90 });
+  assert.ok(t.llm.requests[0].messages.some((m: any) => m.role === "tool" && m.tool_call_id === "pre-returns"));
+  t.done();
+});

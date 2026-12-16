@@ -16,7 +16,7 @@ test("new order: view, ask suggested questions, mark_build_complete with explici
   submitOrder({ ...o, world: { ...o.world, mcp_url: "check-mcp_url" } }); // registers the order; synthetic URL = no world calls
   await runOrder(o);
   const names = w.calls.map(c => c.tool);
-  assert.deepEqual(names, ["view", "ask_person", "ask_person", "mark_build_complete"]);
+  assert.deepEqual(names, ["view", "ask_person", "ask_person", "ask_person", "mark_build_complete"]); // all 3 suggested questions, read from data.personas
   assert.equal(w.calls.at(-1)!.args.release.product_id, id);
   assert.equal(store.getOrder(id)!.state, "live");
   w.stop();

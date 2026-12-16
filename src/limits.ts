@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { chat } from "./llm.js";
 import { store } from "./store.js";
-import { discoveryNotes, changeNotes } from "./context.js";
+import { rawDiscovery, changeNotes } from "./context.js";
 
 const PROMPT = `You read a client's notes and extract one number. Reply with JSON only:
 {"limit_cents": <integer or null>, "evidence": "<an exact quote from the notes that states it>"}
@@ -24,7 +24,7 @@ export function verifyLimit(answer: any, notes: string): number | null {
 }
 
 export async function approvalLimitCents(productId: string, deadlineMs: number): Promise<number | null> {
-  const disc = discoveryNotes(productId), changes = changeNotes(productId);
+  const disc = rawDiscovery(productId), changes = changeNotes(productId);
   const hasDiscovery = !/^\((no discovery answers recorded|none)\)$/.test(disc.trim());
   if (!hasDiscovery && !changes) return null; // nothing to read a limit from: no model call
   const notes = (hasDiscovery ? disc : "") + changes;

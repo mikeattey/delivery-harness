@@ -21,6 +21,8 @@ export function decide(all: M[]): object {
   const messages = all.filter(m => !(m.tool_calls?.some(c => skip.has(c.id)) || (m.tool_call_id && skip.has(m.tool_call_id))));
   const sys = String(messages[0]?.content ?? ""), user = String(messages[1]?.content ?? "");
   if (sys.includes("extract one number")) return { role: "assistant", content: JSON.stringify(extractLimit(user)) };
+  if (sys.includes("gathering requirements")) return { role: "assistant", content: JSON.stringify({ questions: [{ persona_id: "ivy", question: "Who decides when you are away?" }] }) };
+  if (sys.includes("turn interview answers")) return { role: "assistant", content: "- Refunds above $250 need Ivy's approval first.\n- Customers have 30 days." };
   if (/Delivery kind: schedule\./.test(user)) return final("handled", "no action needed");
   const steps = messages.filter(m => m.role === "assistant" && m.tool_calls?.length);
   const n = steps.length + 1;

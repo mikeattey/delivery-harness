@@ -17,6 +17,26 @@ export function redact(v: any): any {
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /token|secret|key|authorization/i.test(k) && typeof x === "string" ? "<redacted>" : redact(x)]));
   return v;
 }
+/** One line per item with the timings that decide the availability score: how long it sat in the inbox before the
+ *  harness picked it up, how long the work took, and how much of the deadline was left when the reply went out. */
+export function replyRecord(item: any, receivedAt: number, handledMs: number, repliedAt: number, reply: any, sent: any) {
+  const sentAt = Date.parse(item.sent_at), deadline = Number(item.deadline_ms) || Date.parse(item.deadline);
+  const a = item.args ?? {}, out = reply?.output ?? {};
+  return {
+    at: new Date(repliedAt).toISOString(), message_id: item.message_id, kind: item.kind, tool: item.tool ?? item.type,
+    subject: a.payload?.ticket_id ?? a.order_id ?? item.body?.data?.subject ?? "",
+    pickup_lag_ms: Number.isFinite(sentAt) ? receivedAt - sentAt : null, handled_ms: handledMs,
+    since_sent_ms: Number.isFinite(sentAt) ? repliedAt - sentAt : null,
+    deadline_margin_ms: Number.isFinite(deadline) ? deadline - repliedAt : null,
+    outcome: reply?.error ? `error:${reply.error.code}` : out.status ?? (out.accepted === false ? "not_accepted" : "ok"),
+    summary: String(out.summary ?? out.message ?? "").slice(0, 200), reply_result: sent?.status ?? sent?.error ?? null,
+  };
+}
+const logReply = (rec: unknown) => {
+  const dir = process.env.LOG_DIR ?? "logs";
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(`${dir}/relay-replies.jsonl`, JSON.stringify(rec) + "\n");
+};
 const log = (o: unknown) => {
   const dir = process.env.LOG_DIR ?? "logs";
   mkdirSync(dir, { recursive: true });
@@ -54,20 +74,26 @@ export async function runRelay(url: string, key: string, signal: AbortSignal) {
     const next: any = await call(client, "endpoint_inbox_next", { wait_s: 20 });
     const item = next?.item;
     if (!item) continue;
+    const receivedAt = Date.now();
     log({ at: new Date().toISOString(), item });
     const id = item.message_id;
-    await call(client, "endpoint_inbox_ack", { message_id: id });
+    // Ack in the background: waiting for it would delay picking up the next item (items queued for up to 31 s on 16 Dec).
+    void call(client, "endpoint_inbox_ack", { message_id: id }).catch(e => console.error("ack failed", id, (e as Error).message));
     // Handle in the background so a slow delivery never blocks the next item (deadlines run from sent time).
     void (async () => {
       try {
         // Re-offered items (no ack in 30 s) carry the same message_id: reuse the first reply.
         const seen = store.getMessage(id);
         let reply = seen ? JSON.parse(seen.result) : undefined;
+        let handledMs = 0;
         if (!reply) {
+          const t0 = Date.now();
           try { reply = await handle(item); } catch (e) { reply = { error: { code: "internal_error" } }; log({ id, error: (e as Error).message }); }
+          handledMs = Date.now() - t0;
           store.putMessage(id, reply);
         }
         const out = await call(client, "endpoint_reply", { message_id: id, ...reply });
+        logReply(replyRecord(item, receivedAt, handledMs, Date.now(), reply, out));
         console.log(item.kind ?? item.type, item.tool ?? "", id, "->", out?.status);
       } catch (e) { console.error("reply failed", id, (e as Error).message); }
     })();

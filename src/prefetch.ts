@@ -1,6 +1,7 @@
 // Read-only context the harness fetches in code so the model does not spend steps (and free-tier requests)
 // on it: the client's policy pages, the ticket and the order. Everything is best-effort: if a fetch fails or a
 // tool is missing, the model still has the tools and can read it itself.
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { World } from "./world.js";
 
 type Obj = Record<string, any>;
@@ -37,22 +38,51 @@ export async function readWithRetry(w: World, name: string, args: Obj, attempts 
 }
 
 const policyCache = new Map<string, string>();
-export function clearPolicyCache(productId: string) { for (const k of [...policyCache.keys()]) if (k.startsWith(`${productId}|`)) policyCache.delete(k); }
+const policyPages = new Map<string, Map<string, string>>(); // cache key -> page id -> text
+const policyLoading = new Map<string, Promise<string>>();   // one load at a time per key (a burst of tickets must not stampede)
+export function clearPolicyCache(productId: string) {
+  for (const m of [policyCache, policyPages, policyLoading] as Map<string, unknown>[]) for (const k of [...m.keys()]) if (k.startsWith(`${productId}|`)) m.delete(k);
+}
+
 /** The client's policy pages as text, cached per product and per number of live change orders. */
-export async function loadPolicy(w: World, tools: any[], cacheKey: string): Promise<string> {
+export function loadPolicy(w: World, tools: any[], cacheKey: string): Promise<string> {
   const cached = policyCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return Promise.resolve(cached);
+  let p = policyLoading.get(cacheKey);
+  if (!p) { p = fetchPolicy(w, tools, cacheKey).finally(() => policyLoading.delete(cacheKey)); policyLoading.set(cacheKey, p); }
+  return p;
+}
+
+async function fetchPolicy(w: World, tools: any[], cacheKey: string): Promise<string> {
   const list = tools.find(t => t.name === "policy_list"), read = tools.find(t => t.name === "policy_read");
   if (!list || !read) return "";
   try {
     const arg = argName(read, "page");
-    const parts: string[] = [];
+    const parts: string[] = [], pages = new Map<string, string>();
     for (const id of policyIds(await readWithRetry(w, "policy_list", {}))) {
       const r = await readWithRetry(w, "policy_read", { [arg]: id });
-      parts.push(`### ${id}\n${(typeof r === "string" ? r : JSON.stringify(r)).slice(0, 6000)}`);
+      const text = typeof r === "string" ? r : JSON.stringify(r);
+      pages.set(id, text);
+      parts.push(`### ${id}\n${text.slice(0, 6000)}`);
     }
     const out = parts.join("\n\n").slice(0, 12000);
-    if (out) policyCache.set(cacheKey, out); // empty or failed reads are not cached: try again next time
+    if (out) {
+      policyCache.set(cacheKey, out); policyPages.set(cacheKey, pages); // empty or failed reads are not cached
+      try { mkdirSync("data/policy", { recursive: true }); writeFileSync(`data/policy/${cacheKey.replace(/[^A-Za-z0-9._-]/g, "_")}.md`, [...pages].map(([id, t]) => `### ${id}\n${t}`).join("\n\n")); } catch { /* evidence file only */ }
+    }
     return out;
   } catch { return ""; }
+}
+
+/** Answer the model's own policy_list / policy_read from what the harness already read, without another world call.
+ *  Returns undefined when nothing is cached for that page, so the real tool is called instead. */
+export function policyAnswer(cacheKey: string, name: string, args: Obj): unknown | undefined {
+  const pages = policyPages.get(cacheKey);
+  if (!pages) return undefined;
+  if (name === "policy_list") return { pages: [...pages.keys()].map(id => ({ id })) };
+  if (name === "policy_read") {
+    const id = Object.values(args ?? {}).map(String).find(v => pages.has(v));
+    return id !== undefined ? { id, text: pages.get(id) } : undefined;
+  }
+  return undefined;
 }
