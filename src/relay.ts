@@ -10,10 +10,17 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { tools, describe, webhook } from "./handlers.js";
 import { store } from "./store.js";
 
+// Never write world tokens or secrets to disk: redact by key name and by token shape.
+export function redact(v: any): any {
+  if (typeof v === "string") return v.replace(/swanrun\.[A-Za-z0-9._-]+/g, "<redacted>");
+  if (Array.isArray(v)) return v.map(redact);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /token|secret|key|authorization/i.test(k) && typeof x === "string" ? "<redacted>" : redact(x)]));
+  return v;
+}
 const log = (o: unknown) => {
   const dir = process.env.LOG_DIR ?? "logs";
   mkdirSync(dir, { recursive: true });
-  appendFileSync(`${dir}/relay-items.jsonl`, JSON.stringify(o) + "\n");
+  appendFileSync(`${dir}/relay-items.jsonl`, JSON.stringify(redact(o)) + "\n");
 };
 
 async function call(client: Client, name: string, args: Record<string, unknown>) {

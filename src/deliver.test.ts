@@ -22,7 +22,7 @@ async function setup(script: any[]) {
 }
 const refundScript = () => [
   { message: toolCall("c1", "helpdesk_get_ticket", { ticket_id: "T1" }) },
-  { message: toolCall("c2", "payments_refund", { order_id: "O1", line: "L1", amount: 4200 }) },
+  { message: toolCall("c2", "payments_refund", { order_id: "O1", amount: 4200 }) },
   { message: finalJson("handled", "refunded 4200") },
 ];
 
@@ -72,7 +72,7 @@ test("approval flow: request approval, defer, then duplicate approval.decided ac
     { message: toolCall("c1", "teamchat_request_approval", { channel: "refund-approvals", subject: tk, amount: 30000 }) },
     { message: finalJson("deferred", "waiting for approval") },
     // continuation after approval.decided
-    { message: toolCall("c2", "payments_refund", { order_id: "O1", line: "L1", amount: 30000 }) },
+    { message: toolCall("c2", "payments_refund", { order_id: "O1", amount: 30000 }) },
     { message: finalJson("handled", "refunded after approval") },
   ]);
   const r = await deliver(t.d(`q-${Date.now()}e`, tk));
@@ -115,7 +115,7 @@ const note = (pid: string, answer: string) => {
   mkdirSync("data/conversations", { recursive: true });
   writeFileSync(`data/conversations/${pid}.jsonl`, JSON.stringify({ tool: "ask_person", persona_id: "ivy", question: "Who approves large refunds?", answer }) + "\n");
 };
-const refund = (id: string, amount: number) => ({ message: toolCall(id, "payments_refund", { order_id: "O1", line: "L1", amount }) });
+const refund = (id: string, amount: number) => ({ message: toolCall(id, "payments_refund", { order_id: "O1", amount }) });
 const LIMIT = raw({ limit_cents: 25000, evidence: "anything above $250 needs Ivy's approval" });
 const lastTool = (t: any) => String(t.llm.requests.at(-1).messages.filter((m: any) => m.role === "tool").at(-1)?.content);
 
@@ -206,7 +206,7 @@ test("prefetch: the policy is cached per product, so a second delivery does not 
 test("a failed refund is never reported as handled, even if the model claims success", async () => {
   const t = await setup([
     { message: toolCall("c1", "helpdesk_get_ticket", { ticket_id: "T1" }) },
-    { message: toolCall("c2", "payments_refund", { order_id: "O1", line: "made-up", amount: 42 }) },
+    { message: toolCall("c2", "payments_refund", { order_id: "O1", amount: 42 }) },
     { message: toolCall("c3", "helpdesk_reply", { ticket_id: "T1", message: "Your refund was issued." }) },
     { message: finalJson("handled", "refunded 42") },
   ]);
@@ -214,5 +214,44 @@ test("a failed refund is never reported as handled, even if the model claims suc
   const r = await deliver(t.d(`q-${Date.now()}fail`));
   assert.equal(r.status, "rejected");
   assert.match(String(r.summary), /money action failed/);
+  t.done();
+});
+
+test("a delivery without a ticket (scheduled job) can never move money", async () => {
+  const t = await setup([
+    { message: toolCall("c1", "payments_refund", { order_id: "O1", amount: 100 }) },
+    { message: finalJson("handled", "no action needed") },
+  ]);
+  const r = await deliver({ product_id: t.pid, request_id: `q-${Date.now()}sched`, kind: "schedule.daily_summary", virtual_now: "2026-12-15T09:00:00Z", payload: { job: "daily_summary" } });
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 0);
+  assert.equal(r.status, "handled");
+  t.done();
+});
+
+test("two deliveries for one ticket under different request ids: the refund keeps one idempotency key even if the model changes the amount", async () => {
+  const t = await setup([
+    { message: toolCall("a1", "payments_refund", { order_id: "O1", amount: 4000, reason: "first" }) },
+    { message: finalJson("handled", "refunded 4000") },
+    { message: toolCall("b1", "payments_refund", { order_id: "O1", amount: 20000, reason: "a different idea" }) },
+    { message: finalJson("handled", "refunded 20000") },
+  ]);
+  const [a, b] = await Promise.all([deliver(t.d(`q-${Date.now()}x1`)), deliver(t.d(`q-${Date.now()}x2`))]);
+  const refunds = t.world.calls.filter(c => c.tool === "payments_refund");
+  assert.equal(refunds.length, 2);
+  assert.equal(refunds[0].args.idempotency_key, refunds[1].args.idempotency_key); // the world replays the first
+  assert.ok(a.status && b.status);
+  t.done();
+});
+
+test("a refund larger than the customer asked for is blocked in code", async () => {
+  const t = await setup([
+    { message: toolCall("c1", "helpdesk_get_ticket", { ticket_id: "T1" }) },
+    { message: toolCall("c2", "payments_refund", { order_id: "O1", amount: 20000, reason: "whole order" }) },
+    { message: finalJson("handled", "refunded 20000") },
+  ]);
+  t.world.ticketText.v = "Order O1 arrived damaged. Refund $30 please.";
+  const r = await deliver(t.d(`q-${Date.now()}cap`));
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 0); // never reached the payments service
+  assert.equal(r.status, "handled");
   t.done();
 });

@@ -4,6 +4,13 @@ import { store } from "./store.js";
 import { startOrder } from "./build.js";
 import { World, isWorldUrl } from "./world.js";
 import { runAgent } from "./agent.js";
+import { clearPolicyCache } from "./prefetch.js";
+import { rmSync } from "node:fs";
+
+function forgetProduct(productId: string) {
+  clearPolicyCache(productId);
+  rmSync(`data/conversations/${productId}.jsonl`, { force: true });
+}
 
 type Obj = Record<string, any>;
 export type Ctx = { deadlineMs?: number };
@@ -16,8 +23,13 @@ export function submitOrder(a: Obj) {
   for (const k of ["order_id", "run_id", "kind", "client_name", "request_text", "world", "virtual_now"]) {
     if (a?.[k] === undefined) return { accepted: false, message: `missing ${k}` };
   }
-  const prior = store.getOrder(a.order_id);
-  if (prior) return JSON.parse(prior.result); // repeat: same answer, no second order
+  let prior = store.getOrder(a.order_id);
+  // Same order_id but a different run: a new run reusing ids (the contract check does). It is not a repeat.
+  if (prior && prior.run_id !== a.run_id) {
+    if (a.kind === "new_product") { store.resetProduct(a.order_id); forgetProduct(a.order_id); } else store.deleteOrder(a.order_id);
+    prior = undefined;
+  }
+  if (prior) return JSON.parse(prior.result); // repeat inside the same run: same answer, no second order
   const result = { accepted: true, product_id: a.kind === "change" ? a.product_id ?? a.order_id : a.order_id, message: "queued" };
   store.putOrder(a.order_id, a.run_id, a.kind, a, result);
   startOrder(a); // background; ignores the synthetic mcp_url sent by Check contract
@@ -31,6 +43,17 @@ export function orderStatus(a: Obj) {
 }
 
 const inflight = new Map<string, Promise<Obj>>();
+// Deliveries about the same ticket or order run one after another, so a second run sees what the first one did.
+const locks = new Map<string, Promise<void>>();
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>(r => { release = r; });
+  const tail = prev.then(() => mine);
+  locks.set(key, tail);
+  await prev;
+  try { return await fn(); } finally { release(); if (locks.get(key) === tail) locks.delete(key); }
+}
 
 async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   const order = store.latestOrderFor(a.product_id);
@@ -58,7 +81,8 @@ export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {
   if (prior) return JSON.parse(prior.result); // same request_id: the first result, no new action
   let p = inflight.get(a.request_id);
   if (!p) { // a retry that arrives while the first run is still going joins it
-    p = doDeliver(a, ctx).then(r => {
+    const lockKey = `${a.product_id}|${a.payload?.ticket_id ?? a.payload?.order_id ?? a.request_id}`;
+    p = withLock(lockKey, () => doDeliver(a, ctx)).then(r => {
       // A rejection is not cached, so the one allowed retry can try again; actions are already
       // protected by deterministic idempotency keys.
       if (r.status !== "rejected") store.putDelivery(a.request_id, a.product_id, a.kind, a, r);

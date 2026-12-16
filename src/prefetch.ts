@@ -37,6 +37,7 @@ export async function readWithRetry(w: World, name: string, args: Obj, attempts 
 }
 
 const policyCache = new Map<string, string>();
+export function clearPolicyCache(productId: string) { for (const k of [...policyCache.keys()]) if (k.startsWith(`${productId}|`)) policyCache.delete(k); }
 /** The client's policy pages as text, cached per product and per number of live change orders. */
 export async function loadPolicy(w: World, tools: any[], cacheKey: string): Promise<string> {
   const cached = policyCache.get(cacheKey);

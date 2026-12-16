@@ -25,6 +25,14 @@ export const store = {
     db.prepare("INSERT INTO orders VALUES (?,?,?,?,?,?,?)").run(id, runId, kind, "queued", JSON.stringify(body), JSON.stringify(result), now()),
   setOrderState: (id: string, state: string) =>
     db.prepare("UPDATE orders SET state=? WHERE order_id=?").run(state, id),
+  /** A new run reuses ids (the contract check always sends check-order-1): forget everything of the old run for this product. */
+  resetProduct: (productId: string) => {
+    const rows = db.prepare("SELECT order_id, body FROM orders").all() as Record<string, string>[];
+    for (const r of rows) { let b: any = {}; try { b = JSON.parse(r.body); } catch { /* keep */ } if (r.order_id === productId || b.product_id === productId) db.prepare("DELETE FROM orders WHERE order_id=?").run(r.order_id); }
+    db.prepare("DELETE FROM deliveries WHERE product_id=?").run(productId);
+    db.prepare("DELETE FROM approvals WHERE product_id=?").run(productId);
+  },
+  deleteOrder: (id: string) => db.prepare("DELETE FROM orders WHERE order_id=?").run(id),
   getDelivery: (id: string) =>
     db.prepare("SELECT * FROM deliveries WHERE request_id=?").get(id) as Record<string, string> | undefined,
   putDelivery: (id: string, productId: string, kind: string, body: unknown, result: unknown) =>

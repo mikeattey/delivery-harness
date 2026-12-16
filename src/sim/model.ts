@@ -17,10 +17,11 @@ function extractLimit(notes: string) {
 
 export function decide(all: M[]): object {
   // the harness may pre-read the order; the scripted model ignores that exchange
-  const skip = new Set(all.filter(m => m.tool_calls?.some(c => c.function.name === "payments_get_order")).flatMap(m => m.tool_calls!.map(c => c.id)));
+  const skip = new Set(all.filter(m => m.tool_calls?.some(c => c.function.name === "payments_get")).flatMap(m => m.tool_calls!.map(c => c.id)));
   const messages = all.filter(m => !(m.tool_calls?.some(c => skip.has(c.id)) || (m.tool_call_id && skip.has(m.tool_call_id))));
   const sys = String(messages[0]?.content ?? ""), user = String(messages[1]?.content ?? "");
   if (sys.includes("extract one number")) return { role: "assistant", content: JSON.stringify(extractLimit(user)) };
+  if (/Delivery kind: schedule\./.test(user)) return final("handled", "no action needed");
   const steps = messages.filter(m => m.role === "assistant" && m.tool_calls?.length);
   const n = steps.length + 1;
   const ticket = user.match(/"ticket_id":"([^"]+)"/)?.[1] ?? user.match(/ticket (\S+?)\./)?.[1] ?? "";
@@ -41,7 +42,7 @@ export function decide(all: M[]): object {
     const order = String(t.text).match(/O\d+/)?.[0] ?? "O0";
     const dollars = Number(String(t.text).match(/\$(\d+)/)?.[1] ?? 0);
     if (cont && !approved) return call(n, "helpdesk_set_status", { ticket_id: ticket, status: "with_person" });
-    return call(n, "payments_refund", { order_id: order, line: "L1", amount: cont ? approvedAmount : dollars * 100 });
+    return call(n, "payments_refund", { order_id: order, reason: "customer asked", amount: cont ? approvedAmount : dollars * 100 });
   }
   if (lastName === "payments_refund") {
     if (/BLOCKED/.test(lastResult)) return call(n, "teamchat_request_approval", { channel: "refund-approvals", subject: ticket, amount: lastArgs.amount });
