@@ -97,7 +97,8 @@ export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {
 export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
   if (envelope?.type !== "approval.decided") return { received: true };
   const d = envelope.data ?? {};
-  const ap = store.getApproval(String(d.approval_id));
+  // Look the approval up by id; if its id was never stored, by the ticket the webhook names (never lose an approval).
+  const ap = store.getApproval(String(d.approval_id)) ?? store.waitingApprovalForTicket(String(d.subject ?? ""));
   if (!ap) return { received: true, note: "unknown approval" };
   if (!store.claimApproval(ap.approval_id)) return { received: true, duplicate: true }; // duplicate event: do nothing
   const order = store.latestOrderFor(ap.product_id);
@@ -107,7 +108,7 @@ export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
     w = await World.connect(order.world.mcp_url, order.world.app_token);
     const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
     const decision = d.decision === "approved" ? "approved" : "rejected"; // anything but an explicit approval moves no money
-    const o = await runAgent(w, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000, decision, approvedCents: Number(d.amount) || 0 });
+    const o = await withLock(`${ap.product_id}|${ap.ticket_id}`, () => runAgent(w!, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000, decision, approvedCents: Number(d.amount) || 0 }));
     return { received: true, ...o };
   } catch (e) {
     return { received: true, error: (e as Error).message };

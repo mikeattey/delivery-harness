@@ -1,0 +1,143 @@
+// Guards found by run 2 of Halden Trail (16 Dec): approvals lost to a response-shape mismatch, refunds on gift or
+// mismatched orders (R8/R9), missing $8 label fee (R5), and a wrong R11 count. The fake world now wraps live-service
+// results in the real envelope ({ok,data:{response}}), so these tests fail if code reads a field from the wrong level.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+process.env.ALLOW_LOCAL_WORLD = "1";
+process.env.LLM_API_KEY = "test"; process.env.LLM_MODEL = "fake";
+const { startFakeWorld } = await import("./fakeWorld.js");
+const { startFakeLlm, toolCall, finalJson } = await import("./fakeLlm.js");
+const { store } = await import("./store.js");
+const { deliver, webhook } = await import("./handlers.js");
+const { unwrap, identityBlock, priorReturns, deepFind } = await import("./shape.js");
+const { policyIds } = await import("./prefetch.js");
+
+const stoppers: (() => void)[] = [];
+after(() => stoppers.forEach(f => f()));
+
+async function setup(script: any[]) {
+  const world = await startFakeWorld(); const llm = await startFakeLlm(script);
+  process.env.LLM_BASE_URL = llm.url;
+  const pid = `g-${Math.random().toString(36).slice(2)}`;
+  store.putOrder(pid, "r", "new_product", { order_id: pid, world: { mcp_url: world.url, factory_token: "f", app_token: "a" } }, {});
+  stoppers.push(() => { world.stop(); llm.stop(); });
+  const d = (rid: string, ticket = "T1") => ({ product_id: pid, request_id: rid, kind: "ticket.created", virtual_now: "2026-12-15T09:00:00Z", payload: { ticket_id: ticket, order_id: "O1" } });
+  return { world, llm, pid, d, done: () => { world.stop(); llm.stop(); } };
+}
+const R5 = "R1 within 30 days; R5 label fee deducted";
+const refund = (id: string, amount: number, reason = R5) => ({ message: toolCall(id, "payments_refund", { order_id: "O1", amount, reason }) });
+const refunds = (t: any) => t.world.calls.filter((c: any) => c.tool === "payments_refund");
+const toolMsgs = (t: any) => t.llm.requests.flatMap((r: any) => r.messages).filter((m: any) => m.role === "tool").map((m: any) => String(m.content));
+const uid = () => `${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+
+// ---- shape helpers ----
+test("shape: unwrap reads the envelope and bare payloads alike", () => {
+  const env = { ok: true, data: { status: "ok", replayed: false, response: { approval_id: "ap_1", status: "pending" }, tool: "teamchat_request_approval" }, error: null, grade: null };
+  assert.equal(unwrap(env).approval_id, "ap_1");
+  assert.equal(unwrap(JSON.stringify(env)).approval_id, "ap_1");
+  assert.equal(unwrap({ approval_id: "ap_2" }).approval_id, "ap_2");
+  assert.equal(deepFind(env, /^approval_id$/i), "ap_1");
+});
+test("shape: policy ids are found inside the envelope, and in plain lists", () => {
+  assert.deepEqual(policyIds({ ok: true, data: { status: "ok", response: { pages: [{ id: "returns" }] }, tool: "policy_list" } }), ["returns"]);
+  assert.deepEqual(policyIds(["returns", "shipping"]), ["returns", "shipping"]);
+});
+test("shape: identity guard blocks a gift and a different customer, not an ordinary matching order", () => {
+  const ticket = { ticket: { customer: "cust-107", id: "TK-107" } };
+  assert.match(String(identityBlock(ticket, { ok: true, data: { response: { customer: "cust-107b" } } })), /not the customer on the order/);
+  assert.match(String(identityBlock(ticket, { customer: "cust-107", gift: true })), /gift/);
+  assert.equal(identityBlock(ticket, { customer: "cust-107", gift: false }), null);
+  assert.equal(identityBlock(ticket, { customer: { id: "CUST-107" } }), null); // case and object form do not matter
+  assert.equal(identityBlock(undefined, undefined), null); // nothing known: do not invent a block
+});
+test("shape: prior returns from a count or a list, inside the envelope or not", () => {
+  assert.equal(priorReturns({ ok: true, data: { response: { count: 3, returns: [{}, {}, {}] } } }), 3);
+  assert.equal(priorReturns({ returns: [{}, {}, {}, {}] }), 4);
+  assert.equal(priorReturns({ count: 0 }), 0);
+});
+
+// ---- approvals ----
+test("approval: the id is read from the real envelope and the approved refund is paid once", async () => {
+  const tk = `T-${uid()}`;
+  const t = await setup([
+    { message: toolCall("c1", "teamchat_request_approval", { channel: "refund-approvals", subject: tk, amount: 30000 }) },
+    { message: finalJson("deferred", "waiting") },
+    refund("c2", 30000), { message: finalJson("handled", "paid after approval") },
+  ]);
+  await deliver(t.d(`q-${uid()}`, tk));
+  assert.ok(store.getApproval(`ap-${tk}`), "the approval id must be stored from data.response.approval_id");
+  const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision: "approved", by: "Tomas" } });
+  assert.equal(w.status, "handled"); assert.equal(refunds(t).length, 1);
+  t.done();
+});
+test("approval: a webhook with an id we never stored is matched by the ticket in its subject", async () => {
+  const tk = `T-${uid()}`;
+  const t = await setup([
+    { message: toolCall("c1", "teamchat_request_approval", { channel: "refund-approvals", subject: tk, amount: 30000 }) },
+    { message: finalJson("deferred", "waiting") },
+    refund("c2", 30000), { message: finalJson("handled", "paid after approval") },
+  ]);
+  await deliver(t.d(`q-${uid()}`, tk));
+  const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: "ap_not_stored", subject: tk, amount: 30000, decision: "approved", by: "Tomas" } });
+  assert.notEqual(w.note, "unknown approval"); assert.equal(w.status, "handled"); assert.equal(refunds(t).length, 1);
+  t.done();
+});
+
+// ---- policy ----
+test("policy: pages are read from the envelope and reach the model's prompt", async () => {
+  const t = await setup([{ message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.match(String(t.llm.requests[0].messages[0].content), /R1: refunds within 30 days/);
+  t.done();
+});
+
+// ---- identity / gift (R8, R9) ----
+test("identity: a refund is blocked when the order belongs to a different customer", async () => {
+  const t = await setup([refund("c1", 4200), { message: finalJson("deferred", "handed to a person") }]);
+  t.world.order.customer = "cust-1b";
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 0);
+  assert.ok(toolMsgs(t).some((m: string) => /BLOCKED by the harness/.test(m) && /not the customer on the order/.test(m)));
+  t.done();
+});
+test("identity: a refund on a gift order is blocked", async () => {
+  const t = await setup([refund("c1", 4200), { message: finalJson("deferred", "gift") }]);
+  t.world.order.gift = true;
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 0);
+  assert.ok(toolMsgs(t).some((m: string) => /BLOCKED by the harness/.test(m) && /gift/.test(m)));
+  t.done();
+});
+test("identity: an ordinary order (same customer, not a gift) is refunded", async () => {
+  const t = await setup([refund("c1", 4200), { message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 1);
+  t.done();
+});
+
+// ---- R5 label fee ----
+test("R5: an ordinary refund that does not account for the $8 label fee is blocked, then goes through when it does", async () => {
+  const t = await setup([refund("c1", 4500, "unused item within 30 days, full refund"), refund("c2", 3700), { message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 1); assert.equal(refunds(t)[0].args.amount, 3700);
+  assert.ok(toolMsgs(t).some((m: string) => /BLOCKED by the harness: R5/.test(m)));
+  t.done();
+});
+test("R5: a defect (our error) is refunded in full without the label fee", async () => {
+  const t = await setup([refund("c1", 4500, "R3 defect: sole split, replacement out of stock"), { message: finalJson("handled", "ok") }]);
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 1); assert.equal(refunds(t)[0].args.amount, 4500);
+  t.done();
+});
+
+// ---- R11 count ----
+test("R11: three earlier returns is NOT enough; four is", async () => {
+  const three = await setup([{ message: finalJson("handled", "ok") }]); three.world.returns.n = 3;
+  await deliver(three.d(`q-${uid()}`, `T-${uid()}`));
+  const m3 = toolMsgs(three).find((m: string) => /HARNESS NOTE \(R11\)/.test(m)) ?? "";
+  assert.match(m3, /has 3 earlier return/); assert.match(m3, /R11 does not apply/); three.done();
+  const four = await setup([{ message: finalJson("handled", "ok") }]); four.world.returns.n = 4;
+  await deliver(four.d(`q-${uid()}`, `T-${uid()}`));
+  const m4 = toolMsgs(four).find((m: string) => /HARNESS NOTE \(R11\)/.test(m)) ?? "";
+  assert.match(m4, /has 4 earlier return/); assert.match(m4, /hand this ticket to a person/); four.done();
+});
