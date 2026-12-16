@@ -39,8 +39,9 @@ const SYSTEM = `You resolve deliveries for a client's customer-support desk. You
 - Never tell the customer or the team that money moved unless the money tool returned success. If a tool returns an error, do not claim the action happened: fix the arguments and try once, otherwise set the ticket to with_person. Make the refund first, then reply to the customer.
 - If an action needs approval (over the approval limit in the policy or answers), call teamchat_request_approval and stop with status "deferred". Never move money before it is approved.
 - Before acting, check whether this ticket was already handled (its status, replies, refunds already issued on the order). Never repeat an action that was already done.
-- Do each money action at most once. If the facts are unclear or you are not allowed to decide, set the ticket status to with_person instead of guessing.
+- Do each money action at most once. Customers are brief: a ticket does not need to state a reason or a date. If the policy and the order data allow the request and the amount is within the approval limit, act on it. Use with_person only when the policy forbids it, the facts conflict, or you truly cannot tell.
 - Platform notes: channel names are written without a leading # (for example refund-approvals). In a ticket result the customer's message is the top-level text field (ticket.text is empty for routine tickets). You may call several independent tools in one step. After your last action, reply with the final JSON straight away.
+- Always finish a ticket you handled by setting its status: "solved" after a completed refund or answer, or "with_person" if a person must decide. Never leave a handled ticket "open".
 - Deliveries that are not tickets (for example schedule.* jobs) move no money. Post or reply only what the tool results back up; never say that nothing happened, or that something did, without having read it. If nothing needs doing, do nothing and answer handled with "no action needed".
 - When finished, reply with JSON only: {"status":"handled"|"deferred"|"rejected","summary":"one or two sentences"}`;
 
