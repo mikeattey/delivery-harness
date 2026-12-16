@@ -19,7 +19,7 @@ async function post(p: P, body: object, timeoutMs: number) {
   const res = await fetch(`${p.base}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
-    body: JSON.stringify({ model: p.model, temperature: 0, max_tokens: MAX_TOKENS, ...body }),
+    body: JSON.stringify({ model: p.model, temperature: p.temperature, max_tokens: MAX_TOKENS, ...body }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   const ms = Date.now() - t0;
