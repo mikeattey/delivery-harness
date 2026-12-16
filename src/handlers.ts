@@ -5,7 +5,7 @@ import { startOrder } from "./build.js";
 import { World, isWorldUrl } from "./world.js";
 import { runAgent } from "./agent.js";
 import { clearPolicyCache } from "./prefetch.js";
-import { rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 
 function forgetProduct(productId: string) {
   clearPolicyCache(productId);
@@ -93,8 +93,18 @@ export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {
   return p;
 }
 
-/** Webhooks (relay kind "webhook"). Envelope: { type, timestamp, data }. Item field names are unverified. */
-export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
+// Finishing an approved case takes several model calls (refund, reply, status), far more than the webhook's own
+// 10 s deadline. So the webhook is acknowledged at once and the case is finished in the background, with its own deadline.
+const background = new Set<Promise<unknown>>();
+/** Resolves when every approval continuation started so far has finished (used by tests). */
+export const settled = () => Promise.all([...background]);
+const CONTINUATION_MS = 100_000;
+function logApproval(rec: Obj) {
+  try { mkdirSync(process.env.LOG_DIR ?? "logs", { recursive: true }); appendFileSync(`${process.env.LOG_DIR ?? "logs"}/approvals.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n"); } catch { /* evidence file only */ }
+}
+
+/** Webhooks (relay kind "webhook"). Envelope: { type, timestamp, data }. */
+export async function webhook(envelope: Obj, _ctx: Ctx = {}): Promise<Obj> {
   if (envelope?.type !== "approval.decided") return { received: true };
   const d = envelope.data ?? {};
   // Look the approval up by id; if its id was never stored, by the ticket the webhook names (never lose an approval).
@@ -102,17 +112,24 @@ export async function webhook(envelope: Obj, ctx: Ctx = {}): Promise<Obj> {
   if (!ap) return { received: true, note: "unknown approval" };
   if (!store.claimApproval(ap.approval_id)) return { received: true, duplicate: true }; // duplicate event: do nothing
   const order = store.latestOrderFor(ap.product_id);
-  if (!order || !isWorldUrl(order.world?.mcp_url)) return { received: true, note: "no live world" };
-  let w: World | undefined;
-  try {
-    w = await World.connect(order.world.mcp_url, order.world.app_token);
-    const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
-    const decision = d.decision === "approved" ? "approved" : "rejected"; // anything but an explicit approval moves no money
-    const o = await withLock(`${ap.product_id}|${ap.ticket_id}`, () => runAgent(w!, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: (ctx.deadlineMs ?? Date.now() + 60_000) - 4000, decision, approvedCents: Number(d.amount) || 0 }));
-    return { received: true, ...o };
-  } catch (e) {
-    return { received: true, error: (e as Error).message };
-  } finally { await w?.close().catch(() => {}); }
+  if (!order || !isWorldUrl(order.world?.mcp_url)) { store.reopenApproval(ap.approval_id); return { received: true, note: "no live world" }; }
+  const job = (async () => {
+    let w: World | undefined;
+    try {
+      w = await World.connect(order.world.mcp_url, order.world.app_token);
+      const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
+      const decision = d.decision === "approved" ? "approved" : "rejected"; // anything but an explicit approval moves no money
+      const o = await withLock(`${ap.product_id}|${ap.ticket_id}`, () => runAgent(w!, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: Date.now() + CONTINUATION_MS, decision, approvedCents: Number(d.amount) || 0 }));
+      if (o.status === "rejected") store.reopenApproval(ap.approval_id); // it did not finish: a repeat of the event may try again
+      logApproval({ approval_id: ap.approval_id, ticket: ap.ticket_id, decision, ...o });
+    } catch (e) {
+      store.reopenApproval(ap.approval_id);
+      logApproval({ approval_id: ap.approval_id, ticket: ap.ticket_id, error: (e as Error).message.slice(0, 300) });
+    } finally { await w?.close().catch(() => {}); }
+  })();
+  background.add(job);
+  void job.finally(() => background.delete(job));
+  return { received: true, accepted: true, continuing: true };
 }
 
 export const tools: Record<string, (a: Obj, ctx: Ctx) => unknown | Promise<unknown>> = {
