@@ -55,3 +55,14 @@ test("all providers fail and no time to wait: throws a readable error", async ()
   await assert.rejects(ask(newSession(), 6000), /all providers busy|deadline/);
   a.stop(); b.stop();
 });
+
+test("temperature: 0 by default, left out for Anthropic's host or when set to none", async () => {
+  assert.equal(parseProviders({ LLM_1_BASE_URL: "https://x/v1", LLM_1_API_KEY: "k", LLM_1_MODEL: "m" })[0].temperature, 0);
+  assert.equal(parseProviders({ LLM_1_BASE_URL: "https://api.anthropic.com/v1/", LLM_1_API_KEY: "k", LLM_1_MODEL: "m" })[0].temperature, undefined);
+  assert.equal(parseProviders({ LLM_1_BASE_URL: "https://x/v1", LLM_1_API_KEY: "k", LLM_1_MODEL: "m", LLM_1_TEMPERATURE: "none" })[0].temperature, undefined);
+  const a = await startFakeLlm([ok("a")]);
+  use(a.url); process.env.LLM_1_TEMPERATURE = "none";
+  await ask();
+  assert.ok(!("temperature" in a.requests[0])); // the request body carries no temperature at all
+  a.stop();
+});

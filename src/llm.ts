@@ -8,7 +8,7 @@
 // provider on cooldown (retry-after if given) and the call moves to the next provider at once;
 // 401/403/404 disable it for an hour; other 4xx skip it for this call only. If every provider is cooling
 // down, wait for the soonest one if it fits before the deadline. Every call has max_tokens and a timeout,
-// temperature 0, and a ledger line that names the provider.
+// temperature 0 (left out for providers that reject it), and a ledger line that names the provider.
 import { appendFileSync, mkdirSync } from "node:fs";
 
 export type Msg = {
@@ -21,7 +21,15 @@ export type ToolDef = { type: "function"; function: { name: string; description?
 export type Session = { current: number };
 export const newSession = (): Session => ({ current: -1 });
 
-type Provider = { name: string; base: string; key: string; model: string; downUntil: number };
+type Provider = { name: string; base: string; key: string; model: string; temperature?: number; downUntil: number };
+
+/** Sampling temperature to send, or undefined to leave it out. Anthropic's current models reject a non-default
+ *  temperature (HTTP 400), so it is omitted for api.anthropic.com unless LLM_n_TEMPERATURE says otherwise
+ *  ("none" omits it, a number sets it). Everyone else gets 0 for repeatable answers. */
+export function temperatureFor(base: string, setting?: string): number | undefined {
+  if (setting !== undefined && setting !== "") return setting.toLowerCase() === "none" ? undefined : Number(setting);
+  return /api\.anthropic\.com/.test(base) ? undefined : 0;
+}
 
 const MAX_TOKENS = Number(process.env.LLM_MAX_TOKENS ?? 1024);
 const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 20000);
@@ -32,7 +40,7 @@ export function parseProviders(env: NodeJS.ProcessEnv): Omit<Provider, "downUnti
   for (let i = 1; env[`LLM_${i}_API_KEY`] && env[`LLM_${i}_MODEL`]; i++) {
     const base = env[`LLM_${i}_BASE_URL`];
     if (!base) break;
-    out.push({ name: env[`LLM_${i}_NAME`] ?? `p${i}`, base, key: env[`LLM_${i}_API_KEY`]!, model: env[`LLM_${i}_MODEL`]! });
+    out.push({ name: env[`LLM_${i}_NAME`] ?? `p${i}`, base, key: env[`LLM_${i}_API_KEY`]!, model: env[`LLM_${i}_MODEL`]!, temperature: temperatureFor(base, env[`LLM_${i}_TEMPERATURE`]) });
   }
   if (!out.length && env.LLM_API_KEY && env.LLM_MODEL) {
     out.push({ name: "default", base: env.LLM_BASE_URL ?? "https://api.groq.com/openai/v1", key: env.LLM_API_KEY, model: env.LLM_MODEL });
@@ -82,7 +90,7 @@ export async function chat(opts: { messages: Msg[]; tools: ToolDef[]; deadlineMs
       res = await fetch(`${p.base}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
-        body: JSON.stringify({ model: p.model, messages: opts.messages, tools: opts.tools.length ? opts.tools : undefined, temperature: 0, max_tokens: MAX_TOKENS }),
+        body: JSON.stringify({ model: p.model, messages: opts.messages, tools: opts.tools.length ? opts.tools : undefined, temperature: p.temperature, max_tokens: MAX_TOKENS }),
         signal: AbortSignal.timeout(Math.min(opts.deadlineMs - Date.now() - 1000, TIMEOUT_MS)),
       });
     } catch (e) {
