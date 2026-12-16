@@ -2,11 +2,25 @@
 import { readFileSync, existsSync } from "node:fs";
 import { store } from "./store.js";
 
-export function discoveryNotes(productId: string): string {
+import { answerText } from "./discovery.js";
+
+const records = (productId: string): any[] => {
   const f = `data/conversations/${productId}.jsonl`;
-  if (!existsSync(f)) return "(no discovery answers recorded)";
-  const lines = readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(r => r.tool === "ask_person");
-  return lines.map(r => `Q (${r.persona_id}): ${r.question}\nA: ${typeof r.answer === "string" ? r.answer : JSON.stringify(r.answer)}`).join("\n\n").slice(0, 12000) || "(none)";
+  if (!existsSync(f)) return [];
+  return readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+};
+
+/** Every question and answer, word for word (the limit extractor quotes from this). */
+export function rawDiscovery(productId: string): string {
+  const qa = records(productId).filter(r => r.tool === "ask_person");
+  if (!qa.length) return "(no discovery answers recorded)";
+  return qa.map(r => `Q (${r.persona_id}): ${r.question}\nA: ${answerText(r.answer)}`).join("\n\n").slice(0, 16000);
+}
+
+/** What the delivery model is told about the client's wishes: the digest if there is one, else the raw answers. */
+export function discoveryNotes(productId: string): string {
+  const d = records(productId).filter(r => r.tool === "digest").at(-1)?.text;
+  return d ? `(summary of what the client's people said)\n${d}` : rawDiscovery(productId).slice(0, 8000);
 }
 
 export function changeNotes(productId: string): string {
