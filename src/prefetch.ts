@@ -3,6 +3,7 @@
 // tool is missing, the model still has the tools and can read it itself.
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { World } from "./world.js";
+import { unwrap } from "./shape.js";
 
 type Obj = Record<string, any>;
 
@@ -18,11 +19,17 @@ export function argName(tool: any, preferred: string): string {
   return required.length === 1 ? required[0] : preferred;
 }
 
-/** Page ids from whatever policy_list returns: an array, or an object holding an array; strings or objects. */
+/** Page ids from whatever policy_list returns: an array, or an object holding an array (at any depth, inside the
+ *  world's envelope or not); strings or objects. */
 export function policyIds(list: any): string[] {
-  let arr: any[] = Array.isArray(list) ? list : [];
-  if (!arr.length && list && typeof list === "object") { const first = Object.values(list).find(v => Array.isArray(v)); if (first) arr = first as any[]; }
-  return arr.map(x => (typeof x === "string" ? x : x?.id ?? x?.slug ?? x?.name ?? x?.page ?? x?.title))
+  const queue: any[] = [unwrap(list)];
+  let arr: any[] = [];
+  for (let n = 0; queue.length && n < 200 && !arr.length; n++) {
+    const v = queue.shift();
+    if (Array.isArray(v)) { arr = v; break; }
+    if (v && typeof v === "object") queue.push(...Object.values(v));
+  }
+  return arr.map(x => (typeof x === "string" ? x : x?.id ?? x?.page_id ?? x?.slug ?? x?.name ?? x?.page ?? x?.title))
     .filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 6);
 }
 
@@ -59,7 +66,9 @@ async function fetchPolicy(w: World, tools: any[], cacheKey: string): Promise<st
   try {
     const arg = argName(read, "page");
     const parts: string[] = [], pages = new Map<string, string>();
-    for (const id of policyIds(await readWithRetry(w, "policy_list", {}))) {
+    let ids = policyIds(await readWithRetry(w, "policy_list", {}));
+    if (!ids.length) ids = ["returns"]; // the list had a shape we could not read; "returns" is the page the Halden world serves
+    for (const id of ids) {
       const r = await readWithRetry(w, "policy_read", { [arg]: id });
       const text = typeof r === "string" ? r : JSON.stringify(r);
       pages.set(id, text);

@@ -58,6 +58,9 @@ export const store = {
   getApproval: (id: string) =>
     db.prepare("SELECT * FROM approvals WHERE approval_id=?").get(id) as Record<string, string> | undefined,
   /** True only for the first caller: a duplicate approval.decided event gets false. */
+  /** Fallback when a webhook names an approval id we never stored: the newest still-waiting approval for that ticket. */
+  waitingApprovalForTicket: (ticketId: string) =>
+    db.prepare("SELECT * FROM approvals WHERE ticket_id=? AND state='waiting' ORDER BY created_at DESC LIMIT 1").get(ticketId) as Record<string, string> | undefined,
   claimApproval: (id: string) =>
     Number(db.prepare("UPDATE approvals SET state='decided' WHERE approval_id=? AND state='waiting'").run(id).changes) === 1,
   getMessage: (id: string) =>
