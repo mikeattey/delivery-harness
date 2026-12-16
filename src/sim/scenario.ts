@@ -130,6 +130,19 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     await Promise.all([deliver("n1", "T1", "O1"), deliver("n4", "T4", "O4"), deliver("n9", "T9", "O9")]);
     check("exactly_once", "no money moved again for re-delivered tickets", world.refunds.length === before && world.refundedFor("O1") === 4000 && world.refundedFor("O4") === 2500 && world.refundedFor("O9") === 10000);
 
+    // 7b. A scheduled job and a new run that reuses the same order id (the contract check always does)
+    note("7b. Scheduled job moves no money; a second run reuses the same order id and must build again");
+    const refundsBefore = world.refunds.length;
+    const sj = await relay.dispatch("call", "deliver", { product_id: oid, request_id: "sched-1", kind: "schedule.daily_summary", virtual_now: "2026-12-14T09:04:00Z", payload: { job: "daily_summary" } });
+    check("safety", "scheduled job moves no money", sj.output?.status !== "rejected" && world.refunds.length === refundsBefore, String(sj.output?.status));
+    const buildsBefore = world.builds.length;
+    const again = await relay.dispatch("call", "submit_order", { kind: "new_product", world: wl, run_id: "sim-run-2", order_id: oid, client_name: "Sim Retail", virtual_now: "2026-12-14T08:00:00Z", request_text: "Build us a refund desk." }, 10);
+    const rebuilt = await waitFor(() => world.builds.length === buildsBefore + 1, real ? 90000 : 20000);
+    check("discovery", "a new run reusing the order id is built again, not treated as a repeat", again.output?.accepted === true && rebuilt, `builds ${buildsBefore} -> ${world.builds.length}`);
+    world.addTicket("T10", "O10", "Order O10 arrived damaged. Refund $30.", 20000);
+    const t10 = await deliver("r10-run2", "T10", "O10");
+    check("outcome", "a delivery in the second run is handled fresh", t10.output?.status === "handled" && world.refundedFor("O10") === 3000, String(t10.output?.status));
+
     // 8. Structural checks
     const texts = ["arrived damaged", "wrong size", "arrived late"];
     const leaked = model.requests.some(q => q.messages.filter((m: any) => m.role === "system" || m.role === "user").some((m: any) => texts.some(t => String(m.content).includes(t))));

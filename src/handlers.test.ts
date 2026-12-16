@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { describe, submitOrder, deliver, orderStatus } from "./handlers.js";
+import { store } from "./store.js";
+const require_store = () => ({ store });
 
 const order = { order_id: `t-${Date.now()}`, run_id: "r1", kind: "new_product", client_name: "x", request_text: "y", world: { mcp_url: "synthetic" }, virtual_now: "2026-12-15T00:00:00Z" };
 
@@ -15,3 +17,15 @@ test("deliver idempotent on request_id", async () => {
   assert.deepEqual(await deliver(d), await deliver(d));
 });
 test("deliver rejects missing fields", async () => assert.equal((await deliver({ request_id: "z" })).status, "rejected"));
+
+test("a new run reusing an order id is not a repeat; the same run repeating is", () => {
+  const id = `reuse-${Date.now()}`;
+  const o1 = { ...order, order_id: id, run_id: "runA" };
+  const a = submitOrder(o1), b = submitOrder(o1);
+  assert.deepEqual(a, b);
+  const { store } = require_store();
+  store.putDelivery(`d-${id}`, id, "ticket.created", {}, { status: "handled" });
+  submitOrder({ ...o1, run_id: "runB" });
+  assert.equal(store.getOrder(id)?.run_id, "runB");      // replaced by the new run's order
+  assert.equal(store.getDelivery(`d-${id}`), undefined); // the old run's cached results are gone
+});
