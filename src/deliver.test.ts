@@ -6,7 +6,7 @@ process.env.LLM_API_KEY = "test"; process.env.LLM_MODEL = "fake";
 const { startFakeWorld } = await import("./fakeWorld.js");
 const { startFakeLlm, toolCall, finalJson } = await import("./fakeLlm.js");
 const { store } = await import("./store.js");
-const { deliver, webhook } = await import("./handlers.js");
+const { deliver, webhook, settled } = await import("./handlers.js");
 
 const stoppers: (() => void)[] = [];
 after(() => stoppers.forEach(f => f())); // stop fake servers even if a test fails, so the run can exit
@@ -79,7 +79,7 @@ test("approval flow: request approval, defer, then duplicate approval.decided ac
   assert.equal(r.status, "deferred");
   const ev = { type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision: "approved", by: "Ivy" } };
   const w1 = await webhook(ev); const w2 = await webhook(ev); // the world sends a duplicate event on purpose
-  assert.equal(w1.status, "handled"); assert.equal(w2.duplicate, true);
+  await settled(); assert.equal(w1.accepted, true); assert.equal(w2.duplicate, true);
   assert.equal(t.world.calls.filter(x => x.tool === "payments_refund").length, 1);
   t.done();
 });
@@ -160,6 +160,7 @@ test("guard: after an approval the approved amount may move; after a rejection n
     note(t.pid, "Anything above $250 needs Ivy's approval.");
     await deliver(t.d(`q-${Date.now()}h${decision}`, tk));
     const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision, by: "Ivy" } });
+    await settled();
     return { t, w };
   };
   const a = await mk("approved"); assert.equal(a.t.world.calls.filter(c => c.tool === "payments_refund").length, 1); a.t.done();

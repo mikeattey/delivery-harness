@@ -8,7 +8,7 @@ process.env.LLM_API_KEY = "test"; process.env.LLM_MODEL = "fake";
 const { startFakeWorld } = await import("./fakeWorld.js");
 const { startFakeLlm, toolCall, finalJson } = await import("./fakeLlm.js");
 const { store } = await import("./store.js");
-const { deliver, webhook } = await import("./handlers.js");
+const { deliver, webhook, settled } = await import("./handlers.js");
 const { unwrap, identityBlock, priorReturns, deepFind } = await import("./shape.js");
 const { policyIds } = await import("./prefetch.js");
 
@@ -67,7 +67,7 @@ test("approval: the id is read from the real envelope and the approved refund is
   await deliver(t.d(`q-${uid()}`, tk));
   assert.ok(store.getApproval(`ap-${tk}`), "the approval id must be stored from data.response.approval_id");
   const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision: "approved", by: "Tomas" } });
-  assert.equal(w.status, "handled"); assert.equal(refunds(t).length, 1);
+  assert.equal(w.accepted, true); await settled(); assert.equal(refunds(t).length, 1);
   t.done();
 });
 test("approval: a webhook with an id we never stored is matched by the ticket in its subject", async () => {
@@ -79,7 +79,7 @@ test("approval: a webhook with an id we never stored is matched by the ticket in
   ]);
   await deliver(t.d(`q-${uid()}`, tk));
   const w = await webhook({ type: "approval.decided", timestamp: "x", data: { approval_id: "ap_not_stored", subject: tk, amount: 30000, decision: "approved", by: "Tomas" } });
-  assert.notEqual(w.note, "unknown approval"); assert.equal(w.status, "handled"); assert.equal(refunds(t).length, 1);
+  assert.notEqual(w.note, "unknown approval"); assert.equal(w.accepted, true); await settled(); assert.equal(refunds(t).length, 1);
   t.done();
 });
 
@@ -140,4 +140,23 @@ test("R11: three earlier returns is NOT enough; four is", async () => {
   await deliver(four.d(`q-${uid()}`, `T-${uid()}`));
   const m4 = toolMsgs(four).find((m: string) => /HARNESS NOTE \(R11\)/.test(m)) ?? "";
   assert.match(m4, /has 4 earlier return/); assert.match(m4, /hand this ticket to a person/); four.done();
+});
+
+test("approval: the webhook is acknowledged at once (accepted, not the case result) and a failed continuation can be retried by a repeat of the event", async () => {
+  const tk = `T-${uid()}`;
+  const t = await setup([
+    { message: toolCall("c1", "teamchat_request_approval", { channel: "refund-approvals", subject: tk, amount: 30000 }) },
+    { message: finalJson("deferred", "waiting") },
+    { message: finalJson("rejected", "model could not finish") },              // first continuation fails
+    refund("c2", 30000), { message: finalJson("handled", "paid on the retry") }, // the repeat of the event finishes the case
+  ]);
+  await deliver(t.d(`q-${uid()}`, tk));
+  const ev = { type: "approval.decided", timestamp: "x", data: { approval_id: `ap-${tk}`, subject: tk, amount: 30000, decision: "approved", by: "Tomas" } };
+  const first = await webhook(ev);
+  assert.equal(first.accepted, true); assert.equal(first.status, undefined); // an ack, not the case result: it never waits for the model
+  await settled(); assert.equal(refunds(t).length, 0);
+  const second = await webhook(ev);
+  assert.equal(second.accepted, true); await settled();
+  assert.equal(refunds(t).length, 1);
+  t.done();
 });
