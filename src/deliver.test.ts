@@ -1,5 +1,6 @@
 import { test, after } from "node:test";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { dataDir } from "./paths.js";
 import assert from "node:assert/strict";
 process.env.ALLOW_LOCAL_WORLD = "1";
 process.env.LLM_API_KEY = "test"; process.env.LLM_MODEL = "fake";
@@ -112,8 +113,8 @@ test("change order: before it is live deliveries use v1.0.0 and the old rules; a
 // ---- approval limit guard ----
 const raw = (o: object) => ({ message: { role: "assistant", content: JSON.stringify(o) } });
 const note = (pid: string, answer: string) => {
-  mkdirSync("data/conversations", { recursive: true });
-  writeFileSync(`data/conversations/${pid}.jsonl`, JSON.stringify({ tool: "ask_person", persona_id: "ivy", question: "Who approves large refunds?", answer }) + "\n");
+  mkdirSync(`${dataDir()}/conversations`, { recursive: true });
+  writeFileSync(`${dataDir()}/conversations/${pid}.jsonl`, JSON.stringify({ tool: "ask_person", persona_id: "ivy", question: "Who approves large refunds?", answer }) + "\n");
 };
 const refund = (id: string, amount: number) => ({ message: toolCall(id, "payments_refund", { order_id: "O1", amount, reason: "R1 within 30 days; R5 label fee deducted" }) });
 const LIMIT = raw({ limit_cents: 25000, evidence: "anything above $250 needs Ivy's approval" });
@@ -244,16 +245,14 @@ test("two deliveries for one ticket under different request ids: the refund keep
   t.done();
 });
 
-test("a refund larger than the customer asked for is blocked in code", async () => {
+test("a refund above what the customer mentioned is NOT blocked (run 3: TK-119's correct $92 refund was blocked by a $50 the customer mentioned)", async () => {
   const t = await setup([
-    { message: toolCall("c1", "helpdesk_get_ticket", { ticket_id: "T1" }) },
-    { message: toolCall("c2", "payments_refund", { order_id: "O1", amount: 20000, reason: "whole order R5" }) },
-    { message: finalJson("handled", "refunded 20000") },
+    { message: toolCall("c1", "payments_refund", { order_id: "O1", amount: 9200, reason: "R1; R6 less $50 already refunded; R5 label fee" }) },
+    { message: finalJson("handled", "refunded 9200") },
   ]);
-  t.world.ticketText.v = "Order O1 arrived damaged. Refund $30 please.";
-  const r = await deliver(t.d(`q-${Date.now()}cap`));
-  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 0); // never reached the payments service
-  assert.equal(r.status, "handled");
+  t.world.ticketText.v = "You already refunded $50 on order O1, I want the rest back for the unused sleeping bag.";
+  await deliver(t.d(`q-${Date.now()}cap`));
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 1);
   t.done();
 });
 

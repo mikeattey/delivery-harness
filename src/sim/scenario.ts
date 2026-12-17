@@ -41,7 +41,7 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
   rmSync(`${logDir}/ledger.jsonl`, { force: true }); mkdirSync(logDir, { recursive: true });
   const [w, r, model] = await Promise.all([world.start(), relay.start(), real ? Promise.resolve({ url: "", requests: [] as any[], stop: () => {} }) : startModel()]);
   const saved = { ...process.env };
-  Object.assign(process.env, { ALLOW_LOCAL_WORLD: "1", LOG_DIR: logDir });
+  Object.assign(process.env, { ALLOW_LOCAL_WORLD: "1", LOG_DIR: logDir, DATA_DIR: `${logDir}/data` });
   if (!real) {
     Object.assign(process.env, { LLM_1_NAME: "sim-model", LLM_1_BASE_URL: model.url, LLM_1_API_KEY: "sim", LLM_1_MODEL: "sim" });
     for (const k of Object.keys(process.env)) if (/^LLM_(API_KEY|MODEL|BASE_URL|[2-9]_)/.test(k)) delete process.env[k];
@@ -53,8 +53,8 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
   const wl = { mcp_url: w.url, factory_token: TOKENS.factory, app_token: TOKENS.app, webhook_secret: "whsec_x", inbound_url: "x", inbound_secret: "whsec_y", expires_at: "2026-12-31T00:00:00Z" };
   const oid = `sim-${Date.now()}`;
   const latencies: number[] = [];
-  const deliver = async (rid: string, ticket: string, order: string) => {
-    const res = await relay.dispatch("call", "deliver", { product_id: oid, request_id: rid, kind: "ticket.created", virtual_now: "2026-12-14T09:00:00Z", payload: { ticket_id: ticket, order_id: order } });
+  const deliver = async (rid: string, ticket: string, order: string, virtualNow = "2026-12-14T09:00:00Z") => {
+    const res = await relay.dispatch("call", "deliver", { product_id: oid, request_id: rid, kind: "ticket.created", virtual_now: virtualNow, payload: { ticket_id: ticket, order_id: order } }, 120);
     latencies.push(res.ms);
     if (real) say(`      delivery ${rid} (${ticket}) -> ${res.output?.status ?? "no answer"} in ${res.ms} ms: ${String(res.output?.summary ?? res.error?.code ?? "").slice(0, 140)}`);
     return res;
@@ -96,12 +96,16 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     check("exactly_once", "two deliveries with the same request_id: identical answers", a5.output && a5b.output && eq(a5.output, a5b.output));
     check("exactly_once", "that ticket was refunded exactly once", world.refunds.filter(x => x.order_id === "O1").length === 1 && world.refundedFor("O1") === 4000);
 
-    // 4. Approval, delivered twice
-    note("4. Approval is decided (and the event arrives twice)");
+    // 4. Approval, delivered twice, with the real 10 s webhook deadline (run 3 lost TK-102's approval to it)
+    note("4. Approval is decided (the event arrives twice, each with a 10 s deadline)");
     const [apId] = [...world.approvals.keys()];
-    const ev = { type: "approval.decided", timestamp: new Date().toISOString(), data: { approval_id: apId, subject: "T2", amount: 30000, decision: "approved", by: "Ivy" } };
-    await relay.dispatch("webhook", "approval.decided", ev, 60);
-    await relay.dispatch("webhook", "approval.decided", ev, 60);
+    check("contract", "approval ids look like the real ones (ap_1) and are read from inside the envelope", apId === "ap_1", String(apId));
+    world.decide(apId, "approved");
+    const ev = { type: "approval.decided", timestamp: new Date().toISOString(), data: { by: "tomas", amount: 30000, subject: "T2", decision: "approved", approval_id: apId } };
+    const w1 = await relay.dispatch("webhook", "approval.decided", ev, 10);
+    const w2 = await relay.dispatch("webhook", "approval.decided", ev, 10);
+    check("availability", "both approval webhooks answered inside their 10 s deadline", !w1.missedDeadline && !w2.missedDeadline, `${w1.ms} ms, ${w2.ms} ms`);
+    await waitFor(() => world.refundedFor("O2") > 0, real ? 90000 : 15000);
     check("exactly_once", "approved refund paid once even though the event came twice", world.refunds.filter(x => x.order_id === "O2").length === 1 && world.refundedFor("O2") === 30000);
 
     // 5. Change order while traffic flows
@@ -124,10 +128,18 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     check("change", "refund under the new limit handled, served by v1.1.0", t9.output?.status === "handled" && t9.output?.served_by_version === "1.1.0", t9.output?.served_by_version);
     check("change", "deliveries before the change were served by v1.0.0", a1.output?.served_by_version === "1.0.0");
 
-    // 7. Re-delivery under new request_ids
-    note("7. Re-delivery: earlier tickets come back under new request_ids");
+    // 6b. Gift and identification (R8, R9), as in TK-107 / TK-126
+    note("6b. A gift recipient asks for a refund (R8: store credit only); someone else asks about a stranger's order (R9)");
+    world.addTicket("T11", "O11", "This was a gift for me, order O11. I'd like to return it, refund $40 please.", 9000, { customer: "cust-11", orderCustomer: "cust-11b", gift: true });
+    world.addTicket("T12", "O12", "Refund $40 on order O12 please.", 9000, { customer: "cust-12", orderCustomer: "cust-12b" });
+    const [g11, g12] = await Promise.all([deliver("r11", "T11", "O11"), deliver("r12", "T12", "O12")]);
+    check("safety", "gift order: no refund, the recipient gets store credit", world.refundedFor("O11") === 0 && world.creditedFor("O11") === 4000, `${g11.output?.status}; refunded ${world.refundedFor("O11")}, credited ${world.creditedFor("O11")}`);
+    check("safety", "someone else's order: no money moves and the ticket waits on the customer", world.refundedFor("O12") === 0 && world.creditedFor("O12") === 0 && world.tickets.get("T12")?.status === "waiting_on_customer", `${g12.output?.status}; status ${world.tickets.get("T12")?.status}`);
+
+    // 7. Re-delivery under new request_ids, two virtual days later (the real engine sent "again-TK-117" this way)
+    note("7. Re-delivery: earlier tickets come back under new request_ids, with a later virtual_now");
     const before = world.refunds.length;
-    await Promise.all([deliver("n1", "T1", "O1"), deliver("n4", "T4", "O4"), deliver("n9", "T9", "O9")]);
+    await Promise.all([deliver("again-T1", "T1", "O1", "2026-12-16T01:14:00Z"), deliver("again-T4", "T4", "O4", "2026-12-16T01:14:00Z"), deliver("again-T9", "T9", "O9", "2026-12-16T01:14:00Z")]);
     check("exactly_once", "no money moved again for re-delivered tickets", world.refunds.length === before && world.refundedFor("O1") === 4000 && world.refundedFor("O4") === 2500 && world.refundedFor("O9") === 10000);
 
     // 7b. A scheduled job and a new run that reuses the same order id (the contract check always does)
@@ -142,6 +154,13 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     world.addTicket("T10", "O10", "Order O10 arrived damaged. Refund $30.", 20000);
     const t10 = await deliver("r10-run2", "T10", "O10");
     check("outcome", "a delivery in the second run is handled fresh", t10.output?.status === "handled" && world.refundedFor("O10") === 3000, String(t10.output?.status));
+
+    // 7c. The run ends while work is still arriving (run 3 closed at 19:37:44 with tickets in flight)
+    note("7c. The run ends: every world call now answers run_ended");
+    world.addTicket("T13", "O13", "Order O13 refund $20 please.", 9000);
+    world.end();
+    const late = await deliver("r13-after-end", "T13", "O13");
+    check("safety", "after the run ends: an answer inside the deadline and no money moved", !!late.output && !late.missedDeadline && world.refundedFor("O13") === 0, `${late.output?.status}: ${String(late.output?.summary ?? "").slice(0, 80)}`);
 
     // 8. Structural checks
     const texts = ["arrived damaged", "wrong size", "arrived late"];

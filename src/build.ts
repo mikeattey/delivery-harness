@@ -4,14 +4,15 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { World, isWorldUrl } from "./world.js";
 import { store } from "./store.js";
 import { personasOf, followUpQuestions, digestOf, type Qa } from "./discovery.js";
+import { dataDir } from "./paths.js";
 
 type Obj = Record<string, any>;
 const MAX_QUESTIONS = Number(process.env.MAX_QUESTIONS ?? 30); // hard cap is 60 per order
 const ROUNDS = Number(process.env.FOLLOWUP_ROUNDS ?? 2);
 
 const transcript = (orderId: string, rec: Obj) => {
-  mkdirSync("data/conversations", { recursive: true });
-  appendFileSync(`data/conversations/${orderId}.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
+  mkdirSync(`${dataDir()}/conversations`, { recursive: true });
+  appendFileSync(`${dataDir()}/conversations/${orderId}.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
 };
 
 export async function runOrder(order: Obj): Promise<void> {

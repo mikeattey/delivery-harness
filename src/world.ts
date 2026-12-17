@@ -4,6 +4,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { appendFileSync, mkdirSync } from "node:fs";
+import { logDir } from "./paths.js";
 
 type Obj = Record<string, any>;
 
@@ -32,7 +33,7 @@ export class World {
     }));
     const w = new World(client);
     const { tools } = await client.listTools();
-    const dir = process.env.LOG_DIR ?? "logs";
+    const dir = logDir();
     mkdirSync(dir, { recursive: true });
     appendFileSync(`${dir}/world-tools.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
     for (const [logical, candidates] of Object.entries(ALIASES)) {

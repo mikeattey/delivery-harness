@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { appendFileSync, mkdirSync } from "node:fs";
 import { tools, describe, webhook } from "./handlers.js";
 import { store } from "./store.js";
+import { logDir } from "./paths.js";
 
 // Never write world tokens or secrets to disk: redact by key name and by token shape.
 export function redact(v: any): any {
@@ -33,12 +34,12 @@ export function replyRecord(item: any, receivedAt: number, handledMs: number, re
   };
 }
 const logReply = (rec: unknown) => {
-  const dir = process.env.LOG_DIR ?? "logs";
+  const dir = logDir();
   mkdirSync(dir, { recursive: true });
   appendFileSync(`${dir}/relay-replies.jsonl`, JSON.stringify(rec) + "\n");
 };
 const log = (o: unknown) => {
-  const dir = process.env.LOG_DIR ?? "logs";
+  const dir = logDir();
   mkdirSync(dir, { recursive: true });
   appendFileSync(`${dir}/relay-items.jsonl`, JSON.stringify(redact(o)) + "\n");
 };
