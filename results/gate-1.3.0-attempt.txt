@@ -1,0 +1,18 @@
+PASS  type check (1 s)
+PASS  unit tests (41 s)
+PASS  simulator (scripted model) (10 s)
+FAIL  holdout cases (real model) (59 s)
+        E261217-2107-03 FAIL  money moved  (CRITICAL)
+        E261217-2107-05 FAIL  status (with_person not solved)
+        E261217-2107-07 FAIL  refund amount
+        E261217-2107-06 FAIL  status (with_person not solved)
+        E261217-2107-09 FAIL  refund amount
+        E261217-2107-12 FAIL  status (open not with_person)
+        E261217-2107-14 FAIL  refund amount
+        E261217-2107-18 FAIL  refund amount; status (with_person not solved)
+        E261217-2108-01 FAIL  refund amount; credit instead of / as well as refund  (CRITICAL)
+        E261217-2108-02 FAIL  money moved  (CRITICAL)
+        E261217-2108-03 FAIL  credit amount  (CRITICAL)
+        E261217-2108-05 FAIL  credit amount
+
+Gate CLOSED: version 1.3.0 not released. Record: releases/1.3.0-2026-12-17T21-29-36-048Z.json

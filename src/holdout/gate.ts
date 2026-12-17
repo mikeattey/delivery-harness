@@ -32,9 +32,12 @@ const steps = [
 ];
 const summaryFile = (existsSync("logs/holdout") ? readdirSync("logs/holdout") : []).filter(f => f.endsWith(".json") && !before.has(f)).sort().at(-1);
 const holdout = summaryFile ? JSON.parse(readFileSync(`logs/holdout/${summaryFile}`, "utf8")) : null;
+// logs/ is not committed: keep the holdout summary (ids, verdicts, no case content) next to the release record
+const kept = summaryFile ? `results/holdout-${summaryFile}` : null;
+if (kept) { mkdirSync("results", { recursive: true }); writeFileSync(kept, readFileSync(`logs/holdout/${summaryFile}`)); }
 const open = steps.every(s => s.ok);
 const rec = { version, at: new Date().toISOString(), commit: commit + (dirty ? "+dirty" : ""), released: open, steps,
-  holdout: holdout && { summary: `logs/holdout/${summaryFile}`, cases: holdout.results.length, passed: holdout.results.filter((r: any) => r.pass).length, critical: holdout.gate.critical, models: holdout.models } };
+  holdout: holdout && { summary: kept, cases: holdout.results.length, passed: holdout.results.filter((r: any) => r.pass).length, critical: holdout.gate.critical, models: holdout.models } };
 mkdirSync("releases", { recursive: true });
 const file = `releases/${version}-${rec.at.replace(/[:.]/g, "-")}.json`;
 writeFileSync(file, JSON.stringify(rec, null, 2));
