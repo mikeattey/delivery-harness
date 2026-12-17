@@ -187,3 +187,22 @@ test("re-delivery: a case sent again later is dated by when it was first receive
   assert.match(users[1], /first received at 2026-12-14T19:30:00Z/);
   t.done();
 });
+
+test("a money call the world refuses is not counted as spent, and the corrected retry gets a new key (rehearsal 17 Dec: T10)", async () => {
+  const t = await setup([refund("c1", 20600, "R3 damaged on arrival"), refund("c2", 20000, "R3 damaged on arrival"), { message: finalJson("handled", "refunded") }]);
+  t.world.refuseRefund.n = 1; // the first attempt is refused inside an ok envelope: {data:{status:"error"}}
+  const r = await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  const calls = refunds(t);
+  assert.equal(calls.length, 2, "the corrected refund must reach the world, not be blocked as over the limit");
+  assert.notEqual(calls[0].args.idempotency_key, calls[1].args.idempotency_key, "a refused attempt must not be replayed");
+  assert.equal(r.status, "handled");
+  t.done();
+});
+test("R9 and R8 notes are added next to the order when the requester is not the buyer", async () => {
+  const a = await setup([{ message: finalJson("handled", "asked") }]); a.world.order.customer = "cust-1b";
+  await deliver(a.d(`q-${uid()}`, `T-${uid()}`));
+  assert.ok(toolMsgs(a).some((m: string) => /HARNESS NOTE \(R9\)/.test(m) && /waiting_on_customer/.test(m))); a.done();
+  const b = await setup([{ message: finalJson("handled", "credit") }]); b.world.order.customer = "cust-1b"; b.world.order.gift = true;
+  await deliver(b.d(`q-${uid()}`, `T-${uid()}`));
+  assert.ok(toolMsgs(b).some((m: string) => /HARNESS NOTE \(R8\)/.test(m))); b.done();
+});

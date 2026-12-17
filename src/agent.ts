@@ -8,7 +8,7 @@ import { discoveryNotes, changeNotes } from "./context.js";
 import { approvalLimitCents } from "./limits.js";
 import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from "./prefetch.js";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { unwrap, deepFind, moneyBlock, priorReturns } from "./shape.js";
+import { unwrap, deepFind, moneyBlock, priorReturns, refused, identityFacts } from "./shape.js";
 import { dataDir } from "./paths.js";
 
 /** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
@@ -114,6 +114,13 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
       messages.push({ role: "tool", tool_call_id: `pre-${i}`, content: (typeof result === "string" ? result : JSON.stringify(result)).slice(0, 8000) });
     } catch { /* the model can still call the tool itself and will see the error */ }
   }
+  // Who is asking (R8, R9), stated next to the order so the model does not have to work it out.
+  const facts = identityFacts(ticketData, orderData);
+  const orderMsg = messages.find(m => m.role === "tool" && m.tool_call_id === `pre-${pre.findIndex(p => p.name === orderTool?.name)}`);
+  if (orderMsg && (facts.gift || facts.mismatch)) orderMsg.content += facts.gift
+    ? "\n\nHARNESS NOTE (R8): this is a gift order. The recipient gets store credit only (payments_credit to the ticket's customer), never a refund. That the recipient is not the buyer is expected."
+    : `\n\nHARNESS NOTE (R9): the ticket's customer (${facts.mismatch!.ticket}) is not the customer on this order (${facts.mismatch!.order}) and it is not a gift. Move no money. Reply asking the customer to confirm the order number and the email on the order, then set the ticket to waiting_on_customer. Do not hand it to a person.`;
+
   // The customer's recent returns (a policy rule may depend on how many there were): read in code as well.
   const returnsTool = tools.find(t => t.name === "helpdesk_customer_returns");
   try {
@@ -170,12 +177,23 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         }
         // A money action is identified by what it is about (this delivery's entity and the order), never by the amount or the
         // wording the model chose this time: a second attempt with different numbers must replay the first, not pay again.
-        const keyed = MONEY.test(name) ? { order_id: args.order_id ?? args.orderId ?? args.order ?? "" } : args;
+        // After the world REFUSED an attempt (nothing moved), the next attempt needs a new key, or the world replays the
+        // refusal. The attempt number is stored, so a re-delivery uses the latest key and replays, never pays twice.
+        const attemptKey = MONEY.test(name) ? `moneyattempt|${idemKey(o.scope, name, { order_id: args.order_id ?? args.orderId ?? args.order ?? "" })}` : "";
+        const attempt = MONEY.test(name) ? Number(store.getConfig(attemptKey) ?? 0) : 0;
+        const keyed = MONEY.test(name) ? { order_id: args.order_id ?? args.orderId ?? args.order ?? "", ...(attempt ? { attempt } : {}) } : args;
         const send = mutating.has(name) ? { ...args, idempotency_key: idemKey(o.scope, name, keyed) } : args;
         const cachedPolicy = name === "policy_list" || name === "policy_read" ? policyAnswer(policyKey, name, args) : undefined;
         out = cachedPolicy !== undefined ? cachedPolicy : await w.callRaw(name, send);
         if (mutating.has(name) || /^(helpdesk_customer_returns|payments_find_orders)$/.test(name)) logAction(o.productId, { ticket: o.ticketId, tool: name, args, result: JSON.stringify(out).slice(0, 500) });
         seen(name, out);
+        const no = MONEY.test(name) ? refused(out) : null;
+        if (no) { // the world refused: nothing moved, so nothing is counted, and a corrected attempt gets a fresh key
+          store.putConfig(attemptKey, String(attempt + 1));
+          if (amt > 0) failedMoney.add(name); // a refused refund or credit; out_of_stock on a replacement is a normal R3 step
+          messages.push({ role: "tool", tool_call_id: call.id, content: `${(typeof out === "string" ? out : JSON.stringify(out)).slice(0, 4000)}\nHARNESS NOTE: the world refused this call (${no}); no money moved. Fix the amount or arguments and try once more, or hand the ticket to a person.` });
+          continue;
+        }
         if (mutating.has(name)) acted = true;
         spent += amt;
         if (name === "teamchat_request_approval") {
