@@ -1,13 +1,14 @@
 // Minimal build path (skeleton): discover, then mark the build complete. No code is generated yet.
 // Runs in the background so submit_order can answer inside its 10 s deadline.
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { World, isWorldUrl } from "./world.js";
 import { store } from "./store.js";
-import { personasOf, followUpQuestions, digestOf, type Qa } from "./discovery.js";
+import { personasOf, digestOf, planQuestions, checklistQuestions, askQueue, isCanned, writeRules, rulesMarkdown, TOPICS, type Qa, type Ask } from "./discovery.js";
 import { dataDir } from "./paths.js";
 
 type Obj = Record<string, any>;
-const MAX_QUESTIONS = Number(process.env.MAX_QUESTIONS ?? 30); // hard cap is 60 per order
+const MAX_QUESTIONS = Number(process.env.MAX_QUESTIONS ?? 56); // hard cap is 60 per order; keep a few spare
+const BUDGET_MS = Number(process.env.DISCOVERY_BUDGET_MS ?? 12 * 60_000);
 const ROUNDS = Number(process.env.FOLLOWUP_ROUNDS ?? 2);
 
 const transcript = (orderId: string, rec: Obj) => {
@@ -35,30 +36,44 @@ export async function runOrder(order: Obj): Promise<void> {
     transcript(id, { tool: "view", output: brief });
     const people = personasOf(brief);
     const qa: Qa[] = [], seen = new Set<string>();
-    const ask = async (persona_id: string, question: string) => {
+    const until = Date.now() + BUDGET_MS;
+    let tries = 0; // every ask_person call counts against the world's 60, answered or not
+    const left = () => MAX_QUESTIONS - tries;
+    const ask = async ({ persona_id, question }: Ask): Promise<boolean> => {
+      if (left() <= 0) return true; // nothing more may be asked: do not retry
+      tries++; seen.add(question.toLowerCase());
       try {
         const answer = await w!.askPerson(persona_id, question);
         qa.push({ persona_id, question, answer });
         transcript(id, { tool: "ask_person", persona_id, question, answer });
-      } catch (e) { transcript(id, { tool: "ask_person_failed", persona_id, question, error: (e as Error).message }); }
+        return true;
+      } catch (e) { transcript(id, { tool: "ask_person_failed", persona_id, question, error: (e as Error).message }); return false; }
     };
-    // 1. the people's own suggested questions, each person in parallel
-    await Promise.all(people.map(async p => {
-      for (const q of (p.suggested_questions ?? [])) {
-        if (qa.length >= MAX_QUESTIONS) break;
-        seen.add(String(q).toLowerCase());
-        await ask(String(p.id), String(q));
-      }
-    }));
-    // 2. follow-ups the model writes from what it has heard so far
-    for (let round = 0; round < ROUNDS && qa.length < MAX_QUESTIONS; round++) {
-      const next = await followUpQuestions(brief, people, qa, seen, Math.min(12, MAX_QUESTIONS - qa.length));
+    const opts = { left, until };
+    // 1. the people's own suggested questions
+    await askQueue(people.flatMap(p => (p.suggested_questions ?? []).map((q: unknown) => ({ persona_id: String(p.id), question: String(q) }))), ask, opts);
+    // 2. one short question per requirement area, each to the best-placed person
+    await askQueue(checklistQuestions(people, seen), ask, opts);
+    // 3. follow-ups on what was heard: edge cases, and areas whose answer was canned or failed
+    const answered = (t: { question: string }) => qa.some(r => r.question === t.question && !isCanned(qa, r));
+    for (let round = 0; round < ROUNDS && left() > 0 && Date.now() < until; round++) {
+      const uncovered = TOPICS.filter(t => !answered(t)).map(t => t.topic);
+      const next = await planQuestions(brief, people, qa, seen, uncovered, Math.min(12, left()));
       if (!next.length) break;
-      await Promise.all(next.map(q => ask(q.persona_id, q.question)));
+      await askQueue(next, ask, opts);
     }
-    const digest = await digestOf(qa);
-    if (digest) transcript(id, { tool: "digest", text: digest });
-    transcript(id, { tool: "discovery_done", asked: qa.length, people: people.length });
+    // 4. write the answers down as rules, each checked against the transcript
+    const rules = await writeRules(qa);
+    const covered = TOPICS.filter(answered).map(t => t.topic);
+    transcript(id, { tool: "rules", rules, covered });
+    mkdirSync(`${dataDir()}/rules`, { recursive: true });
+    writeFileSync(`${dataDir()}/rules/${id}.json`, JSON.stringify({ order_id: id, asked: tries, answered: qa.length, covered, rules }, null, 2));
+    writeFileSync(`${dataDir()}/rules/${id}.md`, rulesMarkdown(id, rules, qa, covered));
+    if (!rules.some(r => r.status === "confirmed")) { // no usable ledger: fall back to a free-text digest
+      const digest = await digestOf(qa);
+      if (digest) transcript(id, { tool: "digest", text: digest });
+    }
+    transcript(id, { tool: "discovery_done", asked: tries, answered: qa.length, people: people.length });
     store.setOrderState(id, "building");
     await w.markBuildComplete(id, {
       product_id: id, // always set explicitly so deliveries and change orders match

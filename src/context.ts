@@ -2,7 +2,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { store } from "./store.js";
 
-import { answerText } from "./discovery.js";
+import { answerText, rulesText } from "./discovery.js";
 import { dataDir } from "./paths.js";
 
 const records = (productId: string): any[] => {
@@ -20,6 +20,9 @@ export function rawDiscovery(productId: string): string {
 
 /** What the delivery model is told about the client's wishes: the digest if there is one, else the raw answers. */
 export function discoveryNotes(productId: string): string {
+  const ledger = records(productId).filter(r => r.tool === "rules").at(-1)?.rules;
+  const text = Array.isArray(ledger) ? rulesText(ledger) : "";
+  if (text) return `(rules the client's people stated in discovery, each with their own words)\n${text}`.slice(0, 9000);
   const d = records(productId).filter(r => r.tool === "digest").at(-1)?.text;
   return d ? `(summary of what the client's people said)\n${d}` : rawDiscovery(productId).slice(0, 8000);
 }

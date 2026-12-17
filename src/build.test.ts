@@ -16,7 +16,10 @@ test("new order: view, ask suggested questions, mark_build_complete with explici
   submitOrder({ ...o, world: { ...o.world, mcp_url: "check-mcp_url" } }); // registers the order; synthetic URL = no world calls
   await runOrder(o);
   const names = w.calls.map(c => c.tool);
-  assert.deepEqual(names, ["view", "ask_person", "ask_person", "ask_person", "mark_build_complete"]); // all 3 suggested questions, read from data.personas
+  const { TOPICS } = await import("./discovery.js");
+  assert.equal(names[0], "view"); assert.equal(names.at(-1), "mark_build_complete");
+  assert.equal(names.filter(n => n === "ask_person").length, 3 + TOPICS.length); // all 3 suggested questions (from data.personas), then the checklist
+  assert.deepEqual(w.calls.slice(1, 4).map(c => c.args.question), ["What is the refund window?", "Who approves large refunds?", "extra"]);
   assert.equal(w.calls.at(-1)!.args.release.product_id, id);
   assert.equal(store.getOrder(id)!.state, "live");
   w.stop();
