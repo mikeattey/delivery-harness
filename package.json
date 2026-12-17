@@ -8,7 +8,10 @@
     "test": "node --import tsx --test src/*.test.ts",
     "probe": "node --env-file=.env --import tsx src/probe.ts",
     "simulate": "node --import tsx src/simulate.ts",
-    "simulate:real": "node --env-file=.env --import tsx src/simulate.ts --real"
+    "simulate:real": "node --env-file=.env --import tsx src/simulate.ts --real",
+    "holdout": "node --env-file=.env --import tsx src/holdout/cli.ts",
+    "examine": "node --env-file=.env --import tsx src/holdout/examine.ts",
+    "gate": "node --import tsx src/holdout/gate.ts"
   },
   "keywords": [],
   "author": "",
