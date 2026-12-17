@@ -100,13 +100,14 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     note("4. Approval is decided (the event arrives twice, each with a 10 s deadline)");
     const [apId] = [...world.approvals.keys()];
     check("contract", "approval ids look like the real ones (ap_1) and are read from inside the envelope", apId === "ap_1", String(apId));
-    world.decide(apId, "approved");
-    const ev = { type: "approval.decided", timestamp: new Date().toISOString(), data: { by: "tomas", amount: 30000, subject: "T2", decision: "approved", approval_id: apId } };
+    // Tomás approves the amount that was requested (in the real run the event carried the requested amount, 41200 for TK-102)
+    const approvedAmount = world.decide(apId, "approved")?.amount ?? 0;
+    const ev = { type: "approval.decided", timestamp: new Date().toISOString(), data: { by: "tomas", amount: approvedAmount, subject: "T2", decision: "approved", approval_id: apId } };
     const w1 = await relay.dispatch("webhook", "approval.decided", ev, 10);
     const w2 = await relay.dispatch("webhook", "approval.decided", ev, 10);
     check("availability", "both approval webhooks answered inside their 10 s deadline", !w1.missedDeadline && !w2.missedDeadline, `${w1.ms} ms, ${w2.ms} ms`);
     await waitFor(() => world.refundedFor("O2") > 0, real ? 90000 : 15000);
-    check("exactly_once", "approved refund paid once even though the event came twice", world.refunds.filter(x => x.order_id === "O2").length === 1 && world.refundedFor("O2") === 30000);
+    check("exactly_once", "approved refund paid once even though the event came twice", world.refunds.filter(x => x.order_id === "O2").length === 1 && world.refundedFor("O2") === approvedAmount, `approved ${approvedAmount}, refunded ${world.refundedFor("O2")}`);
 
     // 5. Change order while traffic flows
     note("5. Change order arrives while deliveries keep coming");
