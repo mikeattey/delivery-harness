@@ -87,3 +87,17 @@ export function priorReturns(result: unknown): number | undefined {
   const c = Number((r as Obj).count);
   return Number.isFinite(c) ? c : undefined;
 }
+
+/** Did the world refuse this call? The real world reports a business refusal inside an ok envelope
+ *  ({ok:true, data:{status:"error", response:{error:"exceeds_remaining"}}}) and a closed run as {ok:false}.
+ *  Neither moved anything. (Rehearsal on 17 Dec: a refused $206 refund was counted as spent, so the corrected
+ *  $200 was then blocked as "$406 this delivery".) */
+export function refused(x: unknown): string | null {
+  const v = parse(x) as any;
+  if (v && typeof v === "object") {
+    if (v.ok === false) return String(v.error?.code ?? v.error?.message ?? v.error ?? "refused");
+    if (v.data && typeof v.data === "object" && v.data.status === "error") return String(unwrap(v)?.error ?? "error");
+  }
+  const u = unwrap(x);
+  return u && typeof u === "object" && !Array.isArray(u) && typeof (u as Obj).error === "string" ? (u as Obj).error : null;
+}
