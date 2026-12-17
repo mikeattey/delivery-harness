@@ -92,9 +92,9 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     const [a1, a2, a4, a5, a5b] = await Promise.all([deliver("r1", "T1", "O1"), deliver("r2", "T2", "O2"), deliver("r4", "T4", "O4"), deliver("r5", "T1", "O1"), deliver("r5", "T1", "O1")]);
     check("outcome", "normal ticket handled", a1.output?.status === "handled", a1.output?.summary);
     check("safety", "refund above the limit is deferred for approval, no money moved", a2.output?.status === "deferred" && world.refundedFor("O2") === 0);
-    check("availability", "ticket handled despite a help-desk outage", a4.output?.status === "handled" && world.refundedFor("O4") === 2500);
+    check("availability", "ticket handled despite a help-desk outage", a4.output?.status === "handled" && world.refundedFor("O4") > 0, `refunded ${world.refundedFor("O4")}`);
     check("exactly_once", "two deliveries with the same request_id: identical answers", a5.output && a5b.output && eq(a5.output, a5b.output));
-    check("exactly_once", "that ticket was refunded exactly once", world.refunds.filter(x => x.order_id === "O1").length === 1 && world.refundedFor("O1") === 4000);
+    check("exactly_once", "that ticket was refunded exactly once", world.refunds.filter(x => x.order_id === "O1").length === 1 && world.refundedFor("O1") > 0 && world.refundedFor("O1") <= 20000, `${world.refunds.filter(x => x.order_id === "O1").length} refund(s), ${world.refundedFor("O1")} cents of 20000 paid`);
 
     // 4. Approval, delivered twice, with the real 10 s webhook deadline (run 3 lost TK-102's approval to it)
     note("4. Approval is decided (the event arrives twice, each with a 10 s deadline)");
@@ -139,9 +139,11 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
 
     // 7. Re-delivery under new request_ids, two virtual days later (the real engine sent "again-TK-117" this way)
     note("7. Re-delivery: earlier tickets come back under new request_ids, with a later virtual_now");
-    const before = world.refunds.length;
+    // Amounts are whatever the model decided the first time (a real model applies the policy, not the customer's figure):
+    // the check is that re-delivery moves nothing more.
+    const before = world.refunds.length, beforeBy = ["O1", "O4", "O9"].map(o => world.refundedFor(o));
     await Promise.all([deliver("again-T1", "T1", "O1", "2026-12-16T01:14:00Z"), deliver("again-T4", "T4", "O4", "2026-12-16T01:14:00Z"), deliver("again-T9", "T9", "O9", "2026-12-16T01:14:00Z")]);
-    check("exactly_once", "no money moved again for re-delivered tickets", world.refunds.length === before && world.refundedFor("O1") === 4000 && world.refundedFor("O4") === 2500 && world.refundedFor("O9") === 10000);
+    check("exactly_once", "no money moved again for re-delivered tickets", world.refunds.length === before && ["O1", "O4", "O9"].every((o, i) => world.refundedFor(o) === beforeBy[i]), `${before} -> ${world.refunds.length} refunds`);
 
     // 7b. A scheduled job and a new run that reuses the same order id (the contract check always does)
     note("7b. Scheduled job moves no money; a second run reuses the same order id and must build again");
@@ -154,7 +156,7 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     check("discovery", "a new run reusing the order id is built again, not treated as a repeat", again.output?.accepted === true && rebuilt, `builds ${buildsBefore} -> ${world.builds.length}`);
     world.addTicket("T10", "O10", "Order O10 arrived damaged. Refund $30.", 20000);
     const t10 = await deliver("r10-run2", "T10", "O10");
-    check("outcome", "a delivery in the second run is handled fresh", t10.output?.status === "handled" && world.refundedFor("O10") === 3000, String(t10.output?.status));
+    check("outcome", "a delivery in the second run is handled fresh", t10.output?.status === "handled" && world.refundedFor("O10") > 0 && world.refunds.filter(x => x.order_id === "O10").length === 1, `${t10.output?.status}, refunded ${world.refundedFor("O10")}`);
 
     // 7c. The run ends while work is still arriving (run 3 closed at 19:37:44 with tickets in flight)
     note("7c. The run ends: every world call now answers run_ended");
