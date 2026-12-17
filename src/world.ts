@@ -46,7 +46,9 @@ export class World {
   private async call(logical: string, args: Obj): Promise<any> {
     const name = this.names.get(logical);
     if (!name) throw new Error(`world has no tool for ${logical}`);
-    const r: any = await this.client.callTool({ name, arguments: args });
+    // ask_person can take a while: the world answers each person one question at a time (run 3: 22 of 30
+    // questions sent 12 at once died at the SDK's 60 s default).
+    const r: any = await this.client.callTool({ name, arguments: args }, undefined, { timeout: Number(process.env.WORLD_CALL_TIMEOUT_MS ?? 120_000) });
     const text = r.content?.find((c: any) => c.type === "text")?.text;
     const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
     if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);

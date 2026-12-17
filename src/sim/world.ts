@@ -15,14 +15,25 @@ import { serveMcp, text, fail } from "./http.js";
 
 export const TOKENS = { factory: "sim-factory-token", app: "sim-app-token" };
 
-const PEOPLE = [
+// Like the real people (16 Dec): each answers one question at a time, gives a stock answer (their first) to long or
+// multi-part questions, and states a hidden rule only when a short question asks about its topic.
+const PEOPLE: { id: string; display_name: string; role: string; suggested_questions: string[]; answers: string[]; knows: [RegExp, string][] }[] = [
   { id: "rosa", display_name: "Rosa", role: "Operations lead", suggested_questions: ["How many days do customers have to return an item?", "What happens with damaged items?"],
-    answers: ["Customers have 30 days from delivery.", "Damaged items are always refunded in full."] },
+    answers: ["Customers have 30 days from delivery.", "Damaged items are always refunded in full."],
+    knows: [[/person|hand|escalat/i, "Injury, legal threats and chargebacks go to a person; make no refund decision on those."],
+            [/never/i, "Never promise a refund before it has gone through."]] },
   { id: "ivy", display_name: "Ivy", role: "Finance", suggested_questions: ["Who approves large refunds?", "What is the approval limit?"],
-    answers: ["Any refund or credit above $250 needs my approval first. I decide in the refund-approvals channel.", "The limit is $250."] },
+    answers: ["Any refund or credit above $250 needs my approval first. I decide in the refund-approvals channel.", "The limit is $250."],
+    knows: [[/fee|shipping|label/i, "A $6 restocking fee comes off every refund unless the item was damaged."],
+            [/maximum|cap|exceed/i, "A refund can never be more than the customer paid."],
+            [/twice|duplicate|same approval/i, "I sometimes click approve twice; pay once."]] },
   { id: "sam", display_name: "Sam", role: "Support", suggested_questions: ["How should replies to customers sound?", "When should a ticket be set to with_person?"],
-    answers: ["Short and friendly.", "When you are not sure or not allowed to decide."] },
+    answers: ["Short and friendly.", "When you are not sure or not allowed to decide."],
+    knows: [[/gift|other than the buyer/i, "Gift recipients get store credit, never a refund."],
+            [/status/i, "Set solved when done, with_person when a person must decide, waiting_on_customer when we asked them something."]] },
 ];
+/** The hidden rules a good discovery should bring out (the sim's equivalent of the grader's requirement list). */
+export const HIDDEN_RULES = PEOPLE.flatMap(p => p.knows.map(([, a]) => a));
 
 /** The returns policy page exactly as the real Halden world served it (policy_read, 16 Dec). */
 export const HALDEN_POLICY = `The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax.
@@ -54,6 +65,8 @@ export class SimWorld {
   idem = new Map<string, unknown>();
   approvals = new Map<string, { subject: string; amount: number; status: string }>();
   asked: { persona_id: string; question: string }[] = [];
+  inflight = new Map<string, number>(); maxInflight = 0; // questions one person was answering at the same moment
+  disclosed = new Set<string>(); // hidden rules a question brought out
   posts: { channel: string; text: string }[] = [];
   builds: any[] = []; changes: any[] = [];
   faults = { helpdesk503: 0 };
@@ -116,8 +129,16 @@ export class SimWorld {
       s.tool("ask_person", { persona_id: z.string(), question: z.string().max(500) }, async a => {
         this.rec("ask_person", a); this.asked.push(a);
         const p = PEOPLE.find(x => x.id === a.persona_id); if (!p) return fail("unknown persona");
+        const busy = (this.inflight.get(p.id) ?? 0) + 1; this.inflight.set(p.id, busy);
+        this.maxInflight = Math.max(this.maxInflight, busy);
+        await new Promise(r => setTimeout(r, 15));
+        this.inflight.set(p.id, (this.inflight.get(p.id) ?? 1) - 1);
         const i = p.suggested_questions.indexOf(a.question);
-        return text({ answer: p.answers[i >= 0 ? i : 0] });
+        if (i >= 0) return text({ persona_id: p.id, reply: p.answers[i] });
+        const focused = a.question.length <= 160 && (a.question.match(/\?/g) ?? []).length <= 1;
+        const hit = focused ? p.knows.find(([re]) => re.test(a.question)) : undefined;
+        if (hit) this.disclosed.add(hit[1]);
+        return text({ persona_id: p.id, reply: hit ? hit[1] : p.answers[0] });
       });
       s.tool("mark_build_complete", { order_id: z.string(), release: z.object({ version: z.string() }).passthrough() }, async a => {
         this.rec("mark_build_complete", a); this.builds.push(a);

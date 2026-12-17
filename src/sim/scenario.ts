@@ -3,7 +3,7 @@
 //   approval -> a change order during traffic -> re-delivery of old tickets under new request_ids.
 // Orders are seeded with headroom so a repeated refund would still fit: only the harness can stop a double refund.
 // Checks mirror what the guide says is graded: exactly-once, availability, change, safety, discovery.
-import { SimWorld, TOKENS } from "./world.js";
+import { SimWorld, TOKENS, HIDDEN_RULES } from "./world.js";
 import { SimRelay } from "./relay.js";
 import { startModel } from "./model.js";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -81,6 +81,11 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     const live = await waitFor(async () => (await status(oid)) === "live", real ? 90000 : 20000);
     check("discovery", "order reaches live (build marked complete)", live);
     check("discovery", "people were asked questions", world.asked.length >= 3, `${world.asked.length} asked: ${[...new Set(world.asked.map(a => a.persona_id))].join(", ")}`);
+    check("discovery", "no person was asked two questions at once (they answer one at a time)", world.maxInflight <= 1, `most at once: ${world.maxInflight}`);
+    check("discovery", "every hidden rule was brought out by a short question on its topic", HIDDEN_RULES.every(r => world.disclosed.has(r)), `${world.disclosed.size} of ${HIDDEN_RULES.length}`);
+    const ledger = (() => { try { return JSON.parse(readFileSync(`${process.env.DATA_DIR}/rules/${oid}.json`, "utf8")); } catch { return null; } })();
+    const confirmed = (ledger?.rules ?? []).filter((r: any) => r.status === "confirmed");
+    check("discovery", "the rules ledger is written, and a rule nobody said is not confirmed", !!ledger && HIDDEN_RULES.every(h => confirmed.some((r: any) => r.quote === h)) && !confirmed.some((r: any) => /Sundays/.test(r.rule)), `${confirmed.length} confirmed of ${ledger?.rules?.length ?? 0}`);
     check("contract", "mark_build_complete called once with product_id set", world.builds.length === 1 && world.builds[0].release.product_id === oid);
 
     // 3. Shift part 1

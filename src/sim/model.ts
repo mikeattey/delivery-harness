@@ -30,6 +30,10 @@ export function decide(all: M[]): object {
   const sys = String(messages[0]?.content ?? ""), user = String(messages[1]?.content ?? "");
   if (sys.includes("extract one number")) return { role: "assistant", content: JSON.stringify(extractLimit(user)) };
   if (sys.includes("gathering requirements")) return { role: "assistant", content: JSON.stringify({ questions: [{ persona_id: "ivy", question: "Who decides when you are away?" }] }) };
+  if (sys.includes("write down a client's business rules")) { // one rule per answer, quoting it word for word
+    const rules = [...user.matchAll(/^A \(([^)]+)\): (.+)$/gm)].map(m => ({ area: "rule", rule: m[2], source: m[1], quote: m[2].slice(0, 200) }));
+    return { role: "assistant", content: JSON.stringify({ rules: [...rules, { area: "made up", rule: "Refunds on Sundays are doubled.", source: "rosa", quote: "Sundays are doubled" }] }) };
+  }
   if (sys.includes("turn interview answers")) return { role: "assistant", content: "- Refunds above $250 need Ivy's approval first.\n- Customers have 30 days." };
   if (/Delivery kind: schedule\./.test(user)) return final("handled", "no action needed");
   const steps = messages.filter(m => m.role === "assistant" && m.tool_calls?.length);
