@@ -11,7 +11,8 @@
     "simulate:real": "node --env-file=.env --import tsx src/simulate.ts --real",
     "holdout": "node --env-file=.env --import tsx src/holdout/cli.ts",
     "examine": "node --env-file=.env --import tsx src/holdout/examine.ts",
-    "gate": "node --import tsx src/holdout/gate.ts"
+    "gate": "node --import tsx src/holdout/gate.ts",
+    "export": "node --import tsx src/export.ts"
   },
   "keywords": [],
   "author": "",
