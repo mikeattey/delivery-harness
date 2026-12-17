@@ -58,16 +58,18 @@ export function identityFacts(ticket: unknown, order: unknown): { gift: boolean;
   return { gift, mismatch: tc && oc && tc !== oc ? { ticket: tc, order: oc } : null };
 }
 
-/** Why this money tool must not run on this ticket and order, or null. From the Halden policy text:
+/** Why this money tool must not run on this ticket and order, or null. Each block is on only when the client's
+ *  policy has the rule (see clientRules.ts). From the Halden policy text:
  *  R8 "A gift recipient gets store credit only": on a gift order, refunds are blocked and store credit is allowed.
  *     The recipient is naturally not the customer who bought it, so a mismatch on a gift order is expected.
  *  R9 "A return needs an order number or an email that matches the order. Without either, ask the customer and
  *     take no other action": a requester who is not the order's customer, on an order that is not a gift, gets no
  *     money until they confirm; the ticket waits on the customer. (Run 3 blocked gift credits here: wrong.) */
-export function moneyBlock(tool: string, ticket: unknown, order: unknown): string | null {
+export function moneyBlock(tool: string, ticket: unknown, order: unknown, rules: { giftCreditOnly?: { clause: string }; idMatch?: { clause: string } }): string | null {
   const { gift, mismatch } = identityFacts(ticket, order);
-  if (gift && /refund/.test(tool)) return "R8: this is a gift order, and a gift recipient gets store credit only. Do not refund. Issue store credit to the recipient (the ticket's customer) instead, if the other rules allow a return";
-  if (!gift && mismatch) return `R9: the ticket's customer (${mismatch.ticket}) is not the customer on the order (${mismatch.order}) and the order is not a gift. Ask the customer to confirm the order number and the email on the order, set the ticket to waiting_on_customer, and take no other action`;
+  const g = rules.giftCreditOnly?.clause, i = rules.idMatch?.clause;
+  if (g && gift && /refund/.test(tool)) return `${g}: this is a gift order, and a gift recipient gets store credit only. Do not refund. Issue store credit to the recipient (the ticket's customer) instead, if the other rules allow a return`;
+  if (i && !gift && mismatch) return `${i}: the ticket's customer (${mismatch.ticket}) is not the customer on the order (${mismatch.order}) and the order is not a gift. Ask the customer to confirm the order number and the email on the order, set the ticket to waiting_on_customer, and take no other action`;
   return null;
 }
 

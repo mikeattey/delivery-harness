@@ -10,6 +10,7 @@ import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from
 import { appendFileSync, mkdirSync } from "node:fs";
 import { unwrap, deepFind, moneyBlock, priorReturns, refused, identityFacts } from "./shape.js";
 import { dataDir } from "./paths.js";
+import { rulesFrom, ruleLines, labelFeeBlock } from "./clientRules.js";
 
 /** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
 function logAction(productId: string, rec: Obj) {
@@ -43,11 +44,6 @@ const SYSTEM = `You resolve deliveries for a client's customer-support desk. You
 - Before acting, check whether this ticket was already handled (its status, replies, refunds already issued on the order). Never repeat an action that was already done.
 - Do each money action at most once. Customers are brief: a ticket does not need to state a reason or a date. If the policy and the order data allow the request and the amount is within the approval limit, act on it. Use with_person only when the policy forbids it, the facts conflict, or you truly cannot tell.
 - Platform notes: channel names are written without a leading # (for example refund-approvals). In a ticket result the customer's message is the top-level text field (ticket.text is empty for routine tickets). You may call several independent tools in one step. After your last action, reply with the final JSON straight away.
-- R5 (label fee): unless the return is Halden Trail's own error (wrong item, damaged on arrival, defective: R3), the shipping fee is not refunded and an $8 label fee (800 cents) is deducted ONCE per return. So a refund under R1 is the amount paid for the returned line, minus anything already refunded on it, minus 800. Name R5 in the reason. Never refund the full line price for an ordinary R1 return.
-- R11 (hand to a person) applies only when the customer has MORE than 3 earlier returns in the last 90 days (4 or more). Count only the earlier returns the harness lists; the current request is not one of them. Three earlier returns is not enough.
-- R8 gifts: a gift recipient gets store credit only, never a refund. On a gift order the person writing is usually not the buyer; that is expected. Give the recipient store credit (payments_credit) if the other rules allow the return.
-- R9 identification: a return needs an order number or an email that matches the order. If either is missing, or the requester is not the customer on a non-gift order, ask the customer for it, set the ticket to waiting_on_customer, and take no other action. If the harness blocks a money call, do what its message says; do not retry it unchanged.
-- R6 cap: a refund or credit never exceeds what was paid for the returned items, less anything already refunded on them. This also caps any bonus a change order adds: compute the credit, add the bonus, then cap it.
 - Always finish a ticket you handled by setting its status: "solved" after a completed refund or answer, or "with_person" if a person must decide. Never leave a handled ticket "open".
 - Deliveries that are not tickets (for example schedule.* jobs) move no money. Post or reply only what the tool results back up; never say that nothing happened, or that something did, without having read it. If nothing needs doing, do nothing and answer handled with "no action needed".
 - When finished, reply with JSON only: {"status":"handled"|"deferred"|"rejected","summary":"one or two sentences"}`;
@@ -90,8 +86,11 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
   const { defs, mutating } = toOpenAiTools(tools);
   const policyKey = `${o.productId}|${store.liveChanges(o.productId).length}`;
   const policy = await loadPolicy(w, tools, policyKey);
+  const notes = discoveryNotes(o.productId), changes = changeNotes(o.productId);
+  const rules = rulesFrom(policy ?? "", notes, changes); // only the rules this client's own text contains
+  const lines = ruleLines(rules);
   const messages: Msg[] = [
-    { role: "system", content: `${SYSTEM}\n\nWhat the client's people told us:\n${discoveryNotes(o.productId)}${changeNotes(o.productId)}${policy ? `\n\nThe client's policy pages (read by the harness):\n${policy}` : ""}` },
+    { role: "system", content: `${SYSTEM}${lines.length ? `\n\nRules found in this client's policy (the harness enforces them):\n${lines.join("\n")}` : ""}\n\nWhat the client's people told us:\n${notes}${changes}${policy ? `\n\nThe client's policy pages (read by the harness):\n${policy}` : ""}` },
     { role: "user", content: o.user },
   ];
   // Read the ticket and the order in code (read-only, retried on outages) and hand them over as tool results,
@@ -117,9 +116,14 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
   // Who is asking (R8, R9), stated next to the order so the model does not have to work it out.
   const facts = identityFacts(ticketData, orderData);
   const orderMsg = messages.find(m => m.role === "tool" && m.tool_call_id === `pre-${pre.findIndex(p => p.name === orderTool?.name)}`);
-  if (orderMsg && (facts.gift || facts.mismatch)) orderMsg.content += facts.gift
-    ? "\n\nHARNESS NOTE (R8): this is a gift order. The recipient gets store credit only (payments_credit to the ticket's customer), never a refund. That the recipient is not the buyer is expected."
-    : `\n\nHARNESS NOTE (R9): the ticket's customer (${facts.mismatch!.ticket}) is not the customer on this order (${facts.mismatch!.order}) and it is not a gift. Move no money. Reply asking the customer to confirm the order number and the email on the order, then set the ticket to waiting_on_customer. Do not hand it to a person.`;
+  const giftNote = facts.gift && rules.giftCreditOnly
+    ? `\n\nHARNESS NOTE (${rules.giftCreditOnly.clause}): this is a gift order. The recipient gets store credit only (payments_credit to the ticket's customer), never a refund. That the recipient is not the buyer is expected.` : "";
+  const idNote = !facts.gift && facts.mismatch
+    ? rules.idMatch
+      ? `\n\nHARNESS NOTE (${rules.idMatch.clause}): the ticket's customer (${facts.mismatch.ticket}) is not the customer on this order (${facts.mismatch.order}) and it is not a gift. Move no money. Reply asking the customer to confirm the order number and the email on the order, then set the ticket to waiting_on_customer. Do not hand it to a person.`
+      : `\n\nHARNESS NOTE: the ticket's customer (${facts.mismatch.ticket}) is not the customer on this order (${facts.mismatch.order}). Check the client's policy on who may ask before moving money.`
+    : "";
+  if (orderMsg && (giftNote || idNote)) orderMsg.content += giftNote || idNote;
 
   // The customer's recent returns (a policy rule may depend on how many there were): read in code as well.
   const returnsTool = tools.find(t => t.name === "helpdesk_customer_returns");
@@ -129,11 +133,12 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
     if (returnsTool && customer && !mutating.has(returnsTool.name)) {
       const props = Object.keys((returnsTool as any).inputSchema?.properties ?? {});
       const args: Obj = { [argName(returnsTool, "customer")]: customer };
-      if (props.includes("days")) args.days = 90;
+      if (props.includes("days")) args.days = rules.handoffReturns?.days ?? 90;
       const result = await readWithRetry(w, returnsTool.name, args);
       messages.push({ role: "assistant", content: null, tool_calls: [{ id: "pre-returns", type: "function", function: { name: returnsTool.name, arguments: JSON.stringify(args) }, extra_content: SKIP_SIGNATURE }] });
       const n = priorReturns(result);
-      const note = n === undefined ? "" : `\n\nHARNESS NOTE (R11): this customer has ${n} earlier return(s) in the last 90 days. R11 applies only if that is MORE than 3 (4 or more). ${n > 3 ? "It is, so hand this ticket to a person and make no refund decision." : "It is not, so R11 does not apply on this ground. The current request does not count."}`;
+      const h = rules.handoffReturns;
+      const note = n === undefined || !h ? "" : `\n\nHARNESS NOTE (${h.clause}): this customer has ${n} earlier return(s) in the last ${h.days} days. ${h.clause} applies only if that is MORE than ${h.over} (${h.over + 1} or more). ${n > h.over ? "It is, so hand this ticket to a person and make no refund decision." : `It is not, so ${h.clause} does not apply on this ground. The current request does not count.`}`;
       messages.push({ role: "tool", tool_call_id: "pre-returns", content: (typeof result === "string" ? result : JSON.stringify(result)).slice(0, 4000) + note });
     }
   } catch { /* best effort: the model can still call it */ }
@@ -160,15 +165,12 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         if (MONEY.test(name) && ++moneyCalls > MAX_MONEY_CALLS) throw new Error("money action limit reached for this delivery");
         if (MONEY.test(name) && !o.ticketId) throw new Error("BLOCKED by the harness: this delivery has no ticket, so no money may move. Do not retry; finish with status handled and say no action was needed.");
         if (MONEY.test(name)) {
-          const why = moneyBlock(name, ticketData, orderData);
+          const why = moneyBlock(name, ticketData, orderData, rules);
           if (why) throw new Error(`BLOCKED by the harness: ${why}. Do not retry this call unchanged.`);
         }
         if (name === "payments_refund") {
-          const reason = String(args.reason ?? "");
-          const ourError = /R3|defect|damag|wrong item|wrong-item|our error|halden trail'?s error|shipping error|free label/i.test(reason);
-          if (!ourError && !/R5|label/i.test(reason)) {
-            throw new Error("BLOCKED by the harness: R5. Unless the return is Halden Trail's error (wrong item, damaged on arrival, defective), the shipping fee is not refunded and an $8 label fee (800 cents) is deducted once per return. Refund the amount paid for the line, minus anything already refunded on it, minus 800, and name R5 in the reason. If this return IS our error, say so in the reason (R3). Do not retry unchanged.");
-          }
+          const fee = labelFeeBlock(rules, String(args.reason ?? ""));
+          if (fee) throw new Error(`BLOCKED by the harness: ${fee}. Do not retry unchanged.`);
         }
         const amt = MONEY.test(name) ? moneyAmount(args) : 0;
         if (MONEY.test(name) && name !== "payments_label" && amt === 0) console.warn(`approval guard: ${name} carries no recognisable amount, so the limit cannot be enforced on it. args=${JSON.stringify(Object.keys(args))}`);

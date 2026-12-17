@@ -11,6 +11,9 @@ const { store } = await import("./store.js");
 const { deliver, webhook, settled } = await import("./handlers.js");
 const { unwrap, identityBlock, moneyBlock, priorReturns, deepFind } = await import("./shape.js");
 const { policyIds } = await import("./prefetch.js");
+const { rulesFrom } = await import("./clientRules.js");
+const { HALDEN_POLICY } = await import("./sim/world.js");
+const HALDEN = rulesFrom(HALDEN_POLICY);
 
 const stoppers: (() => void)[] = [];
 after(() => stoppers.forEach(f => f()));
@@ -95,10 +98,10 @@ test("policy: pages are read from the envelope and reach the model's prompt", as
 test("shape: money guard follows R8 and R9 from the real policy text", () => {
   const ticket = { ticket: { customer: "cust-107", id: "TK-107" } };
   const giftOtherBuyer = { ok: true, data: { response: { customer: "cust-107b", gift: true } } };
-  assert.match(String(moneyBlock("payments_refund", ticket, giftOtherBuyer)), /R8/);       // gift: never a refund
-  assert.equal(moneyBlock("payments_credit", ticket, giftOtherBuyer), null);              // gift recipient: credit is allowed
-  assert.match(String(moneyBlock("payments_credit", ticket, { customer: "cust-107b" })), /R9.*waiting_on_customer/); // not a gift, someone else
-  assert.equal(moneyBlock("payments_refund", ticket, { customer: "cust-107" }), null);
+  assert.match(String(moneyBlock("payments_refund", ticket, giftOtherBuyer, HALDEN)), /R8/);       // gift: never a refund
+  assert.equal(moneyBlock("payments_credit", ticket, giftOtherBuyer, HALDEN), null);              // gift recipient: credit is allowed
+  assert.match(String(moneyBlock("payments_credit", ticket, { customer: "cust-107b" }, HALDEN)), /R9.*waiting_on_customer/); // not a gift, someone else
+  assert.equal(moneyBlock("payments_refund", ticket, { customer: "cust-107" }, HALDEN), null);
 });
 test("identity: a refund is blocked when the order belongs to a different customer and is not a gift (R9: ask, wait)", async () => {
   const t = await setup([refund("c1", 4200), { message: finalJson("handled", "asked the customer") }]);
@@ -155,6 +158,43 @@ test("R11: three earlier returns is NOT enough; four is", async () => {
   await deliver(four.d(`q-${uid()}`, `T-${uid()}`));
   const m4 = toolMsgs(four).find((m: string) => /HARNESS NOTE \(R11\)/.test(m)) ?? "";
   assert.match(m4, /has 4 earlier return/); assert.match(m4, /hand this ticket to a person/); four.done();
+});
+
+// ---- rules come from the client's own text, not from Halden Trail ----
+test("client rules: the Halden text yields R5 $8 (own error R3), R11 >3 in 90 days, R8, R9, R6", () => {
+  const r = rulesFrom(HALDEN_POLICY);
+  assert.deepEqual(r.labelFee, { clause: "R5", cents: 800, company: "Halden Trail", errorClause: "R3" });
+  assert.deepEqual(r.handoffReturns, { clause: "R11", over: 3, days: 90 });
+  assert.equal(r.giftCreditOnly?.clause, "R8"); assert.equal(r.idMatch?.clause, "R9"); assert.equal(r.cap?.clause, "R6");
+  // The same text as the raw JSON policy_read result the harness keeps (escaped newlines) parses the same way.
+  assert.deepEqual(rulesFrom(JSON.stringify({ text: HALDEN_POLICY })).labelFee?.clause, "R5");
+});
+test("client rules: other wording, amounts and numbering are read as written; a change order can waive the fee", () => {
+  const r = rulesFrom("4.2 Returns cost a $5.50 return label fee, deducted from the refund.\n7. Customers with 5 or more returns in the past 60 days go to a supervisor.");
+  assert.deepEqual(r.labelFee, { clause: "4.2", cents: 550 });
+  assert.deepEqual(r.handoffReturns, { clause: "7", over: 4, days: 60 });
+  assert.equal(r.giftCreditOnly, undefined); assert.equal(r.idMatch, undefined);
+  assert.equal(rulesFrom(HALDEN_POLICY, "", "From today the label fee is waived on all returns.").labelFee, undefined);
+  assert.deepEqual(rulesFrom("Refunds within 14 days."), {});
+});
+
+const NEW_CLIENT = "1. Unused items returned within 14 days of delivery get a full refund.\n2. Refunds above $250 need approval in #refund-approvals.\n3. Gifts can be refunded to the buyer's card.";
+test("new client: an ordinary refund that never mentions a label fee goes through; no Halden rule reaches the prompt", async () => {
+  const t = await setup([refund("c1", 4500, "unused item within 14 days, full refund"), { message: finalJson("handled", "ok") }]);
+  t.world.policyText.v = NEW_CLIENT; t.world.returns.n = 5; // five earlier returns: no returns-count rule here
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 1); assert.equal(refunds(t)[0].args.amount, 4500);
+  assert.ok(!toolMsgs(t).some((m: string) => /BLOCKED|HARNESS NOTE/.test(m)));
+  const sys = String(t.llm.requests[0].messages[0].content);
+  assert.doesNotMatch(sys, /label fee|R11|R8|R9|Halden/);
+  t.done();
+});
+test("new client: a refund on a gift order is not blocked when the client has no gift rule", async () => {
+  const t = await setup([refund("c1", 4500, "gift return, refunded to the buyer as policy 3 allows"), { message: finalJson("handled", "ok") }]);
+  t.world.policyText.v = NEW_CLIENT; t.world.order.gift = true;
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(refunds(t).length, 1);
+  t.done();
 });
 
 test("approval: the webhook is acknowledged at once (accepted, not the case result) and a failed continuation can be retried by a repeat of the event", async () => {
