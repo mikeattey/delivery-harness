@@ -44,6 +44,9 @@ export function orderStatus(a: Obj) {
 }
 
 const inflight = new Map<string, Promise<Obj>>();
+/** Deliveries running now, per product and version (product|version -> count): the blue-green switch logs these. */
+const flights = new Map<string, number>();
+export const inFlight = (productId: string, version: string) => flights.get(`${productId}|${version}`) ?? 0;
 // Deliveries about the same ticket or order run one after another, so a second run sees what the first one did.
 const locks = new Map<string, Promise<void>>();
 async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -59,7 +62,10 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   const order = store.latestOrderFor(a.product_id);
   if (!order || !isWorldUrl(order.world?.mcp_url)) return { request_id: a.request_id, status: "rejected", summary: "no live world for this product" };
-  const served_by_version = `1.${store.liveChanges(a.product_id).length}.0`; // 1.0.0 until a change order is live
+  const version = store.liveVersion(a.product_id); // blue-green: the version live now serves this delivery to the end
+  const served_by_version = version.version;
+  const flightKey = `${a.product_id}|${version.version}`;
+  flights.set(flightKey, (flights.get(flightKey) ?? 0) + 1);
   const deadlineMs = (ctx.deadlineMs ?? Date.now() + 60_000) - 4000;
   let w: World | undefined;
   try {
@@ -72,11 +78,14 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
     const firstNow = store.getConfig(firstKey) ?? (store.putConfig(firstKey, String(a.virtual_now)), String(a.virtual_now));
     const resent = firstNow !== String(a.virtual_now) ? `\n(This request was first received at ${firstNow}; it is being sent again now, at ${a.virtual_now}. Apply every date rule as of ${firstNow}.)` : "";
     const user = `Delivery kind: ${a.kind}\nvirtual_now: ${firstNow}${resent}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
-    const o = await runAgent(w, { scope, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, orderId: a.payload?.order_id, user, deadlineMs });
+    const o = await runAgent(w, { scope, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, orderId: a.payload?.order_id, user, deadlineMs, version });
     return { request_id: a.request_id, ...o, served_by_version };
   } catch (e) {
     return { request_id: a.request_id, status: "rejected", summary: `could not handle: ${(e as Error).message}`.slice(0, 2000), served_by_version };
-  } finally { await w?.close().catch(() => {}); }
+  } finally {
+    flights.set(flightKey, (flights.get(flightKey) ?? 1) - 1);
+    await w?.close().catch(() => {});
+  }
 }
 
 export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {

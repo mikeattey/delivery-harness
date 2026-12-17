@@ -14,9 +14,12 @@ CREATE TABLE IF NOT EXISTS deliveries (request_id TEXT PRIMARY KEY, product_id T
 CREATE TABLE IF NOT EXISTS approvals (approval_id TEXT PRIMARY KEY, request_id TEXT, product_id TEXT, ticket_id TEXT, state TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS messages (message_id TEXT PRIMARY KEY, result TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS versions (product_id TEXT, version TEXT, changes TEXT, state TEXT, created_at TEXT, switched_at TEXT, PRIMARY KEY (product_id, version));
 `);
 
 const now = () => new Date().toISOString();
+export type Version = { version: string; changes: string[] };
+export type Change = { order_id: string; virtual_now: string; request_text: string };
 
 export const store = {
   getOrder: (id: string) =>
@@ -45,12 +48,37 @@ export const store = {
       if (r.order_id === productId || b.product_id === productId) return { kind: r.kind, world: b.world };
     }
   },
-  /** Change orders already reported live for a product, oldest first. Only these are in force. */
-  liveChanges: (productId: string): { order_id: string; virtual_now: string; request_text: string }[] => {
-    const rows = db.prepare("SELECT order_id, body FROM orders WHERE kind='change' AND state='live' ORDER BY created_at ASC, rowid ASC").all() as Record<string, string>[];
-    return rows.map(r => ({ order_id: r.order_id, b: JSON.parse(r.body) })).filter(r => r.b.product_id === productId)
-      .map(r => ({ order_id: r.order_id, virtual_now: String(r.b.virtual_now ?? ""), request_text: String(r.b.request_text ?? "") }));
+  // ---- versions (blue-green) ----
+  // A version of a product is its build plus the change orders in force. Exactly one is live; a change order makes a
+  // green version next to it, checks it, then switches traffic in one transaction. A delivery takes the live version
+  // when it starts and keeps it to the end, so one that is in flight during the switch finishes on blue.
+  /** The live version, or the build's 1.0.0 with no changes. */
+  liveVersion: (productId: string): Version => {
+    const r = db.prepare("SELECT version, changes FROM versions WHERE product_id=? AND state='live'").get(productId) as Record<string, string> | undefined;
+    return r ? { version: r.version, changes: JSON.parse(r.changes) } : { version: "1.0.0", changes: [] };
   },
+  putVersion: (productId: string, v: Version, state: "green" | "failed") =>
+    db.prepare("INSERT INTO versions VALUES (?,?,?,?,?,NULL) ON CONFLICT(product_id, version) DO UPDATE SET changes=excluded.changes, state=excluded.state WHERE versions.state<>'live'")
+      .run(productId, v.version, JSON.stringify(v.changes), state, now()),
+  /** Make a green version live and retire the old one, atomically. */
+  switchTo: (productId: string, version: string) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare("UPDATE versions SET state='retired' WHERE product_id=? AND state='live'").run(productId);
+      const n = Number(db.prepare("UPDATE versions SET state='live', switched_at=? WHERE product_id=? AND version=? AND state='green'").run(now(), productId, version).changes);
+      if (n !== 1) throw new Error(`no green version ${version} for ${productId}`);
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+  },
+  versions: (productId: string) => db.prepare("SELECT version, changes, state, created_at, switched_at FROM versions WHERE product_id=? ORDER BY created_at, rowid").all(productId) as Record<string, string>[],
+  /** The change orders a version carries, oldest first, as the delivery prompt shows them. */
+  changesOf: (v: Version): Change[] => v.changes.map(id => {
+    const r = db.prepare("SELECT body FROM orders WHERE order_id=?").get(id) as { body: string } | undefined;
+    const b = r ? JSON.parse(r.body) : {};
+    return { order_id: id, virtual_now: String(b.virtual_now ?? ""), request_text: String(b.request_text ?? "") };
+  }),
+  /** Change orders in force for a product now: those of its live version. */
+  liveChanges: (productId: string): Change[] => store.changesOf(store.liveVersion(productId)),
   getConfig: (key: string) => (db.prepare("SELECT value FROM config WHERE key=?").get(key) as { value: string } | undefined)?.value,
   putConfig: (key: string, value: string) => db.prepare("INSERT OR REPLACE INTO config VALUES (?,?,?)").run(key, value, now()),
   putApproval: (id: string, requestId: string, productId: string, ticketId: string) =>

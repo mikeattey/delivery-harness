@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { chat, newSession, type Msg, type ToolDef } from "./llm.js";
 import { World } from "./world.js";
-import { store } from "./store.js";
+import { store, type Version } from "./store.js";
 import { discoveryNotes, changeNotes } from "./context.js";
 import { approvalLimitCents } from "./limits.js";
 import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from "./prefetch.js";
@@ -81,12 +81,13 @@ function parseOutcome(text: string | null | undefined, didAct: boolean): Outcome
   return didAct ? { status: "handled", summary: (text ?? "").slice(0, 2000) } : { status: "rejected", summary: "model gave no usable answer" };
 }
 
-export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; orderId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number }): Promise<Outcome> {
+export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; orderId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number; version?: Version }): Promise<Outcome> {
+  const version = o.version ?? store.liveVersion(o.productId); // pinned for the whole delivery (blue-green)
   const tools = await w.tools();
   const { defs, mutating } = toOpenAiTools(tools);
-  const policyKey = `${o.productId}|${store.liveChanges(o.productId).length}`;
+  const policyKey = `${o.productId}|${version.version}`;
   const policy = await loadPolicy(w, tools, policyKey);
-  const notes = discoveryNotes(o.productId), changes = changeNotes(o.productId);
+  const notes = discoveryNotes(o.productId), changes = changeNotes(o.productId, version);
   const rules = rulesFrom(policy ?? "", notes, changes); // only the rules this client's own text contains
   const lines = ruleLines(rules);
   const messages: Msg[] = [
@@ -144,7 +145,8 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
   } catch { /* best effort: the model can still call it */ }
   // Code-level approval guard. Allowance = the client's approval limit (read from their own words),
   // raised to the approved amount after an approval, zero after a rejection. Unknown limit: prompt only.
-  const limit = o.decision === "rejected" ? 0 : await approvalLimitCents(o.productId, o.deadlineMs);
+  // What people said and change orders win (a change order can lower it); else the limit the policy page states.
+  const limit = o.decision === "rejected" ? 0 : (await approvalLimitCents(o.productId, o.deadlineMs, { version })) ?? rules.approvalLimit?.cents ?? null;
   const allowance = o.decision === "rejected" ? 0 : Math.max(limit ?? Infinity, o.approvedCents ?? 0);
   let spent = 0;
   let moneyCalls = 0, acted = false;

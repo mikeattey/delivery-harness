@@ -1,6 +1,6 @@
 // Client context shared by the delivery agent and the limit extractor.
 import { readFileSync, existsSync } from "node:fs";
-import { store } from "./store.js";
+import { store, type Version } from "./store.js";
 
 import { answerText, rulesText } from "./discovery.js";
 import { dataDir } from "./paths.js";
@@ -27,8 +27,9 @@ export function discoveryNotes(productId: string): string {
   return d ? `(summary of what the client's people said)\n${d}` : rawDiscovery(productId).slice(0, 8000);
 }
 
-export function changeNotes(productId: string): string {
-  const cs = store.liveChanges(productId);
+/** The change orders in force, as prompt text: those of the given version (pinned at the start of a delivery), else the live one. */
+export function changeNotes(productId: string, version?: Version): string {
+  const cs = version ? store.changesOf(version) : store.liveChanges(productId);
   if (!cs.length) return "";
   return "\n\nChange orders from the client, already live (their instructions apply to this delivery; a newer one overrides an older one or the policy page where they conflict; follow any dates the text states):\n" +
     cs.map((c, i) => `${i + 1}. (sent at virtual time ${c.virtual_now}) ${c.request_text.slice(0, 4000)}`).join("\n");

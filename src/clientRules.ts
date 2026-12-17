@@ -16,6 +16,8 @@ export type ClientRules = {
   idMatch?: Clause;
   /** A refund or credit never exceeds what was paid (Halden R6). */
   cap?: Clause;
+  /** Money above this waits for approval (Halden R10: "above $250 waits for approval"). Read from the policy page only. */
+  approvalLimit?: Clause & { cents: number };
 };
 
 /** The text as lines, with JSON-escaped newlines undone (the harness keeps raw policy_read results). */
@@ -71,6 +73,9 @@ export function rulesFrom(policy: string, notes = "", changes = ""): ClientRules
 
   const cap = find(all, /never exceeds? what (?:was|the customer) paid/i, "the cap rule");
   if (cap) r.cap = { clause: cap.clause };
+
+  const lim = find(linesOf(policy), /(?:above|over|more than|exceeding) \$\s?(\d[\d,]*(?:\.\d{1,2})?)[^.\n]*approv|approv[^.\n]*(?:above|over|more than|exceeding) \$\s?(\d[\d,]*(?:\.\d{1,2})?)/i, "the approval rule");
+  if (lim) r.approvalLimit = { clause: lim.clause, cents: cents(lim.m[1] ?? lim.m[2]) };
 
   return r;
 }

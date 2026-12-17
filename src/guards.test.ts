@@ -246,3 +246,9 @@ test("R9 and R8 notes are added next to the order when the requester is not the 
   await deliver(b.d(`q-${uid()}`, `T-${uid()}`));
   assert.ok(toolMsgs(b).some((m: string) => /HARNESS NOTE \(R8\)/.test(m))); b.done();
 });
+
+test("client rules: the policy page's approval limit is read in code (R10 $250), and other wordings", () => {
+  assert.deepEqual(rulesFrom(HALDEN_POLICY).approvalLimit, { clause: "R10", cents: 25000 });
+  assert.equal(rulesFrom("7. Refunds over $1,200.50 need a manager to approve.").approvalLimit?.cents, 120050);
+  assert.equal(rulesFrom("Refunds within 30 days.").approvalLimit, undefined);
+});
