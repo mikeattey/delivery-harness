@@ -38,7 +38,7 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
 
   const world = new SimWorld(), relay = new SimRelay();
   const logDir = real ? "logs/sim-real" : "logs/sim";
-  rmSync(`${logDir}/ledger.jsonl`, { force: true }); mkdirSync(logDir, { recursive: true });
+  rmSync(`${logDir}/ledger.jsonl`, { force: true }); rmSync(`${logDir}/versions.jsonl`, { force: true }); mkdirSync(logDir, { recursive: true });
   const [w, r, model] = await Promise.all([world.start(), relay.start(), real ? Promise.resolve({ url: "", requests: [] as any[], stop: () => {} }) : startModel()]);
   const saved = { ...process.env };
   Object.assign(process.env, { ALLOW_LOCAL_WORLD: "1", LOG_DIR: logDir, DATA_DIR: `${logDir}/data` });
@@ -125,6 +125,11 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
     const switched = await waitFor(() => world.changes.length === 1, real ? 90000 : 20000);
     check("change", "report_change_live called once with the new version", switched && world.changes[0].version === "1.1.0", world.changes[0]?.version);
     check("change", "change order reaches state live", (await status(`${oid}-chg1`)) === "live");
+    await waitFor(() => existsSync(`${logDir}/versions.jsonl`) && /blue drained/.test(readFileSync(`${logDir}/versions.jsonl`, "utf8")), 10000);
+    const vlog = existsSync(`${logDir}/versions.jsonl`) ? readFileSync(`${logDir}/versions.jsonl`, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(r => r.product_id === oid) : [];
+    const order = vlog.map(r => r.event).join(" -> ");
+    check("change", "blue-green: green checked, then switched, then reported live; blue drained with nothing left in flight",
+      order === "green checked -> switched -> reported live -> blue drained" && vlog[0].checks.every((c: any) => c.ok) && vlog[2].live_at_report === vlog[2].version && vlog.at(-1).still_in_flight === 0, `${order}; live when reported: ${vlog[2]?.live_at_report}`);
 
     note("6. After the change: a $200 refund now needs approval, a $100 one does not");
     world.addTicket("T8", "O8", "Order O8 refund of $200 please.", 25000);

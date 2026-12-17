@@ -1,7 +1,7 @@
 // Scripted OpenAI-compatible server for tests. Each request pops the next scripted reply.
 import { createServer } from "node:http";
 
-export type Scripted = { status?: number; retryAfter?: number; message?: any };
+export type Scripted = { status?: number; retryAfter?: number; message?: any; delayMs?: number };
 export function toolCall(id: string, name: string, args: object) {
   return { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] };
 }
@@ -13,6 +13,7 @@ export function startFakeLlm(script: Scripted[]) {
     const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
     requests.push(JSON.parse(Buffer.concat(chunks).toString()));
     const next = script.shift() ?? { status: 500 };
+    if (next.delayMs) await new Promise(r => setTimeout(r, next.delayMs));
     if (next.status && next.status !== 200) {
       res.writeHead(next.status, next.retryAfter !== undefined ? { "retry-after": String(next.retryAfter) } : {}); return res.end("{}");
     }

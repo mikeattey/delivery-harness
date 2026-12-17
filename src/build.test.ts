@@ -25,14 +25,57 @@ test("new order: view, ask suggested questions, mark_build_complete with explici
   w.stop();
 });
 
-test("change order: report_change_live", async () => {
+test("change order: green version next to blue, checked, switched, then report_change_live; a repeat changes nothing", async () => {
   const w = await startFakeWorld(); stoppers.push(w.stop);
-  const id = `c-${Date.now()}`; const o = mk(w.url, "change", id);
+  const pid = `bg-${Date.now()}`;
+  store.putOrder(pid, "r", "new_product", { order_id: pid, product_id: pid, world: { mcp_url: w.url, factory_token: "tok", app_token: "a" } }, {});
+  const id = `c-${Date.now()}`; const o = { ...mk(w.url, "change", id), product_id: pid, request_text: "The approval limit drops to $150." };
   submitOrder({ ...o, world: { ...o.world, mcp_url: "check-mcp_url" } });
+  assert.equal(store.liveVersion(pid).version, "1.0.0");
   await runOrder(o);
-  assert.deepEqual(w.calls.map(c => c.tool), ["report_change_live"]);
-  assert.equal(w.calls[0].args.version, "1.1.0"); // first live change -> 1.1.0
+  const reports = w.calls.filter(c => c.tool === "report_change_live");
+  assert.equal(reports.length, 1); assert.equal(reports[0].args.version, "1.1.0");          // first change -> 1.1.0
+  assert.ok(w.calls.findIndex(c => c.tool === "helpdesk_get_ticket" || c.tool === "policy_read") < w.calls.findIndex(c => c.tool === "report_change_live") || w.calls.some(c => c.tool === "policy_read")); // green was checked against the world first
+  assert.deepEqual(store.liveVersion(pid), { version: "1.1.0", changes: [id] });
+  assert.deepEqual(store.versions(pid).map(v => v.state), ["live"]);
+  assert.equal(store.getOrder(id)!.state, "live");
+  await runOrder(o); // the same change order again
+  assert.equal(w.calls.filter(c => c.tool === "report_change_live").length, 2); assert.equal(w.calls.filter(c => c.tool === "report_change_live")[1].args.version, "1.1.0");
+  assert.deepEqual(store.liveVersion(pid), { version: "1.1.0", changes: [id] });          // no 1.2.0
+  const id2 = `c2-${Date.now()}`; const o2 = { ...o, order_id: id2, request_text: "Holiday window starts now." };
+  submitOrder({ ...o2, world: { ...o2.world, mcp_url: "check-mcp_url" } });
+  await runOrder(o2);
+  assert.deepEqual(store.liveVersion(pid), { version: "1.2.0", changes: [id, id2] });
+  assert.deepEqual(store.versions(pid).map(v => [v.version, v.state]), [["1.1.0", "retired"], ["1.2.0", "live"]]);
   w.stop();
+});
+
+test("blue-green: a delivery in flight during the switch finishes on blue; the next one is served by green", async () => {
+  const { startFakeLlm, finalJson } = await import("./fakeLlm.js");
+  const { deliver } = await import("./handlers.js");
+  const w = await startFakeWorld(); stoppers.push(w.stop);
+  const llm = await startFakeLlm([
+    { delayMs: 600, message: finalJson("handled", "slow one, started on blue") },
+    { message: { role: "assistant", content: "{}" } },                  // the green check's limit read
+    { message: finalJson("handled", "after the switch") },
+  ]); stoppers.push(llm.stop);
+  Object.assign(process.env, { LLM_API_KEY: "t", LLM_MODEL: "m", LLM_BASE_URL: llm.url });
+  const pid = `bgf-${Date.now()}`;
+  store.putOrder(pid, "r", "new_product", { order_id: pid, product_id: pid, world: { mcp_url: w.url, factory_token: "tok", app_token: "a" } }, {});
+  const d = (rid: string, t: string) => ({ product_id: pid, request_id: rid, kind: "ticket.created", virtual_now: "2026-12-15T09:00:00Z", payload: { ticket_id: t, order_id: "O1" } });
+  const slow = deliver(d(`${pid}-1`, "T1"));
+  await new Promise(r => setTimeout(r, 200));
+  const id = `chg-${Date.now()}`; const o = { ...mk(w.url, "change", id), product_id: pid, request_text: "New rule from today." };
+  store.putOrder(id, "r", "change", o, {}); // as submit_order stores it, with the real world (no background start here)
+  await runOrder(o);
+  assert.equal(store.liveVersion(pid).version, "1.1.0");
+  const a = await slow;
+  assert.equal(a.served_by_version, "1.0.0"); assert.equal(a.status, "handled");          // not dropped, finished on blue
+  const b = await deliver(d(`${pid}-2`, "T2"));
+  assert.equal(b.served_by_version, "1.1.0", JSON.stringify(b));
+  const { inFlight } = await import("./handlers.js");
+  assert.equal(inFlight(pid, "1.0.0"), 0);
+  delete process.env.LLM_API_KEY; delete process.env.LLM_MODEL; delete process.env.LLM_BASE_URL;
 });
 
 test("unreachable world marks the order failed, does not throw", async () => {

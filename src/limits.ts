@@ -3,7 +3,7 @@
 // The answer is only trusted if its evidence is a verbatim quote from the notes that contains the number.
 import { createHash } from "node:crypto";
 import { chat } from "./llm.js";
-import { store } from "./store.js";
+import { store, type Version } from "./store.js";
 import { rawDiscovery, changeNotes } from "./context.js";
 
 const PROMPT = `You read a client's notes and extract one number. Reply with JSON only:
@@ -23,8 +23,10 @@ export function verifyLimit(answer: any, notes: string): number | null {
   return forms.some(f => evidence.includes(f)) ? cents : null; // and must contain the number
 }
 
-export async function approvalLimitCents(productId: string, deadlineMs: number): Promise<number | null> {
-  const disc = rawDiscovery(productId), changes = changeNotes(productId);
+/** The approval limit in cents from what the client's people said and the change orders of the given version (the
+ *  policy page's own limit is read in code by clientRules, without a model call). */
+export async function approvalLimitCents(productId: string, deadlineMs: number, opts: { version?: Version } = {}): Promise<number | null> {
+  const disc = rawDiscovery(productId), changes = changeNotes(productId, opts.version);
   const hasDiscovery = !/^\((no discovery answers recorded|none)\)$/.test(disc.trim());
   if (!hasDiscovery && !changes) return null; // nothing to read a limit from: no model call
   const notes = (hasDiscovery ? disc : "") + changes;

@@ -85,7 +85,7 @@ test("approval flow: request approval, defer, then duplicate approval.decided ac
   t.done();
 });
 
-test("change order: before it is live deliveries use v1.0.0 and the old rules; after it is live the change text reaches the model and the version moves", async () => {
+test("change order: before its version is switched live deliveries use v1.0.0 and the old rules; after, the change text reaches the model and the version moves", async () => {
   const t = await setup([
     { message: finalJson("handled", "before") },
     { message: finalJson("handled", JSON.stringify({ limit_cents: 15000, evidence: "Approval limit is now $150" })) }, // limit extraction (change text is now in the notes)
@@ -100,8 +100,8 @@ test("change order: before it is live deliveries use v1.0.0 and the old rules; a
   const before = await deliver(t.d(`q-${Date.now()}f1`));
   assert.equal(before.served_by_version, "1.0.0");
   assert.ok(!JSON.stringify(t.llm.requests[0].messages[0]).includes("45-day"));
-  // reported live: in force
-  store.setOrderState(cid, "live");
+  // its green version switched live (blue-green): in force
+  store.putVersion(t.pid, { version: "1.1.0", changes: [cid] }, "green"); store.switchTo(t.pid, "1.1.0");
   const after = await deliver(t.d(`q-${Date.now()}f2`));
   assert.equal(after.served_by_version, "1.1.0");
   const sys = String(t.llm.requests[2].messages[0].content);
@@ -139,9 +139,10 @@ test("guard: the limit applies to the running total of a delivery, not just one 
   t.done();
 });
 
-test("guard: a limit the notes do not back up is discarded (falls back to the prompt), and the extraction is cached", async () => {
-  const t = await setup([raw({ limit_cents: 10000, evidence: "refunds over $100 need approval" }), refund("c1", 30000), { message: finalJson("handled", "done") },
-    refund("c2", 30000), { message: finalJson("handled", "done") }]);
+test("guard: a limit the notes do not back up is discarded (falls back to the policy page's limit), and the extraction is cached", async () => {
+  // $200: above the invented $100, below the $250 the policy page states (the fallback since 18 Dec)
+  const t = await setup([raw({ limit_cents: 10000, evidence: "refunds over $100 need approval" }), refund("c1", 20000), { message: finalJson("handled", "done") },
+    refund("c2", 20000), { message: finalJson("handled", "done") }]);
   note(t.pid, "Anything above $250 needs Ivy's approval.");
   await deliver(t.d(`q-${Date.now()}g3`));
   assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 1); // invented limit not enforced
