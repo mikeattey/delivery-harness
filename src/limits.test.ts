@@ -26,11 +26,3 @@ test("moneyAmount reads the usual argument names and ignores the rest", () => {
   assert.equal(moneyAmount({ amount: -3 }), 0);
 });
 
-test("askedCents reads what the customer asked for and ignores ids and dates", async () => {
-  const { askedCents } = await import("./agent.js");
-  assert.equal(askedCents("Please refund order CKO-1, 10.00."), 1000);
-  assert.equal(askedCents("Order O7 damaged. Refund $60."), 6000);
-  assert.equal(askedCents("Order O2 was the wrong size. I would like a refund of $300."), 30000);
-  assert.equal(askedCents("Refund order O9 please"), null);
-  assert.equal(askedCents("ordered on 2026-01-05, refund $12.50"), 1250);
-});

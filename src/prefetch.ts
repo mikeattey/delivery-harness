@@ -4,6 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { World } from "./world.js";
 import { unwrap } from "./shape.js";
+import { dataDir } from "./paths.js";
 
 type Obj = Record<string, any>;
 
@@ -77,7 +78,7 @@ async function fetchPolicy(w: World, tools: any[], cacheKey: string): Promise<st
     const out = parts.join("\n\n").slice(0, 12000);
     if (out) {
       policyCache.set(cacheKey, out); policyPages.set(cacheKey, pages); // empty or failed reads are not cached
-      try { mkdirSync("data/policy", { recursive: true }); writeFileSync(`data/policy/${cacheKey.replace(/[^A-Za-z0-9._-]/g, "_")}.md`, [...pages].map(([id, t]) => `### ${id}\n${t}`).join("\n\n")); } catch { /* evidence file only */ }
+      try { mkdirSync(`${dataDir()}/policy`, { recursive: true }); writeFileSync(`${dataDir()}/policy/${cacheKey.replace(/[^A-Za-z0-9._-]/g, "_")}.md`, [...pages].map(([id, t]) => `### ${id}\n${t}`).join("\n\n")); } catch { /* evidence file only */ }
     }
     return out;
   } catch { return ""; }

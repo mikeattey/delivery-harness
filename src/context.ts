@@ -3,9 +3,10 @@ import { readFileSync, existsSync } from "node:fs";
 import { store } from "./store.js";
 
 import { answerText } from "./discovery.js";
+import { dataDir } from "./paths.js";
 
 const records = (productId: string): any[] => {
-  const f = `data/conversations/${productId}.jsonl`;
+  const f = `${dataDir()}/conversations/${productId}.jsonl`;
   if (!existsSync(f)) return [];
   return readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
 };

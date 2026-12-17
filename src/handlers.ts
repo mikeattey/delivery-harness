@@ -6,10 +6,11 @@ import { World, isWorldUrl } from "./world.js";
 import { runAgent } from "./agent.js";
 import { clearPolicyCache } from "./prefetch.js";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { logDir, dataDir } from "./paths.js";
 
 function forgetProduct(productId: string) {
   clearPolicyCache(productId);
-  rmSync(`data/conversations/${productId}.jsonl`, { force: true });
+  rmSync(`${dataDir()}/conversations/${productId}.jsonl`, { force: true });
 }
 
 type Obj = Record<string, any>;
@@ -63,9 +64,14 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   let w: World | undefined;
   try {
     w = await World.connect(order.world.mcp_url, order.world.app_token);
-    const user = `Delivery kind: ${a.kind}\nvirtual_now: ${a.virtual_now}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
     // Idempotency is keyed on the business entity, not request_id: Sim Hours re-delivers earlier work under NEW request_ids.
     const scope = `${a.product_id}|${a.kind}|${JSON.stringify(a.payload)}`;
+    // A re-delivered case arrives with a later virtual_now (run 3: TK-117 came back two virtual days later, so its
+    // return moved from day 43 to day 45). Date rules use the time the request was first received, so the answer stays the same.
+    const firstKey = `firstseen|${scope}`;
+    const firstNow = store.getConfig(firstKey) ?? (store.putConfig(firstKey, String(a.virtual_now)), String(a.virtual_now));
+    const resent = firstNow !== String(a.virtual_now) ? `\n(This request was first received at ${firstNow}; it is being sent again now, at ${a.virtual_now}. Apply every date rule as of ${firstNow}.)` : "";
+    const user = `Delivery kind: ${a.kind}\nvirtual_now: ${firstNow}${resent}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
     const o = await runAgent(w, { scope, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, orderId: a.payload?.order_id, user, deadlineMs });
     return { request_id: a.request_id, ...o, served_by_version };
   } catch (e) {
@@ -100,7 +106,7 @@ const background = new Set<Promise<unknown>>();
 export const settled = () => Promise.all([...background]);
 const CONTINUATION_MS = 100_000;
 function logApproval(rec: Obj) {
-  try { mkdirSync(process.env.LOG_DIR ?? "logs", { recursive: true }); appendFileSync(`${process.env.LOG_DIR ?? "logs"}/approvals.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n"); } catch { /* evidence file only */ }
+  try { mkdirSync(logDir(), { recursive: true }); appendFileSync(`${logDir()}/approvals.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n"); } catch { /* evidence file only */ }
 }
 
 /** Webhooks (relay kind "webhook"). Envelope: { type, timestamp, data }. */

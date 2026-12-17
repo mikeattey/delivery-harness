@@ -41,7 +41,7 @@ export async function runScenario(say: (line: string) => void = () => {}, opts: 
   rmSync(`${logDir}/ledger.jsonl`, { force: true }); mkdirSync(logDir, { recursive: true });
   const [w, r, model] = await Promise.all([world.start(), relay.start(), real ? Promise.resolve({ url: "", requests: [] as any[], stop: () => {} }) : startModel()]);
   const saved = { ...process.env };
-  Object.assign(process.env, { ALLOW_LOCAL_WORLD: "1", LOG_DIR: logDir });
+  Object.assign(process.env, { ALLOW_LOCAL_WORLD: "1", LOG_DIR: logDir, DATA_DIR: `${logDir}/data` });
   if (!real) {
     Object.assign(process.env, { LLM_1_NAME: "sim-model", LLM_1_BASE_URL: model.url, LLM_1_API_KEY: "sim", LLM_1_MODEL: "sim" });
     for (const k of Object.keys(process.env)) if (/^LLM_(API_KEY|MODEL|BASE_URL|[2-9]_)/.test(k)) delete process.env[k];

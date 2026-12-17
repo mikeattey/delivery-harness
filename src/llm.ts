@@ -10,6 +10,7 @@
 // down, wait for the soonest one if it fits before the deadline. Every call has max_tokens and a timeout,
 // temperature 0 (left out for providers that reject it), and a ledger line that names the provider.
 import { appendFileSync, mkdirSync } from "node:fs";
+import { logDir } from "./paths.js";
 
 export type Msg = {
   role: "system" | "user" | "assistant" | "tool";
@@ -58,7 +59,7 @@ function providers(): Provider[] {
 }
 
 function ledger(rec: object) {
-  const dir = process.env.LOG_DIR ?? "logs";
+  const dir = logDir();
   mkdirSync(dir, { recursive: true });
   appendFileSync(`${dir}/ledger.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
 }

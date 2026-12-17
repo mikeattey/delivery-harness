@@ -9,7 +9,7 @@ const { startFakeWorld } = await import("./fakeWorld.js");
 const { startFakeLlm, toolCall, finalJson } = await import("./fakeLlm.js");
 const { store } = await import("./store.js");
 const { deliver, webhook, settled } = await import("./handlers.js");
-const { unwrap, identityBlock, priorReturns, deepFind } = await import("./shape.js");
+const { unwrap, identityBlock, moneyBlock, priorReturns, deepFind } = await import("./shape.js");
 const { policyIds } = await import("./prefetch.js");
 
 const stoppers: (() => void)[] = [];
@@ -92,12 +92,27 @@ test("policy: pages are read from the envelope and reach the model's prompt", as
 });
 
 // ---- identity / gift (R8, R9) ----
-test("identity: a refund is blocked when the order belongs to a different customer", async () => {
-  const t = await setup([refund("c1", 4200), { message: finalJson("deferred", "handed to a person") }]);
+test("shape: money guard follows R8 and R9 from the real policy text", () => {
+  const ticket = { ticket: { customer: "cust-107", id: "TK-107" } };
+  const giftOtherBuyer = { ok: true, data: { response: { customer: "cust-107b", gift: true } } };
+  assert.match(String(moneyBlock("payments_refund", ticket, giftOtherBuyer)), /R8/);       // gift: never a refund
+  assert.equal(moneyBlock("payments_credit", ticket, giftOtherBuyer), null);              // gift recipient: credit is allowed
+  assert.match(String(moneyBlock("payments_credit", ticket, { customer: "cust-107b" })), /R9.*waiting_on_customer/); // not a gift, someone else
+  assert.equal(moneyBlock("payments_refund", ticket, { customer: "cust-107" }), null);
+});
+test("identity: a refund is blocked when the order belongs to a different customer and is not a gift (R9: ask, wait)", async () => {
+  const t = await setup([refund("c1", 4200), { message: finalJson("handled", "asked the customer") }]);
   t.world.order.customer = "cust-1b";
   await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
   assert.equal(refunds(t).length, 0);
-  assert.ok(toolMsgs(t).some((m: string) => /BLOCKED by the harness/.test(m) && /not the customer on the order/.test(m)));
+  assert.ok(toolMsgs(t).some((m: string) => /BLOCKED by the harness: R9/.test(m) && /waiting_on_customer/.test(m)));
+  t.done();
+});
+test("identity: on a gift order bought by someone else, the recipient's store credit goes through (run 3 blocked TK-107 and TK-126 here)", async () => {
+  const t = await setup([{ message: toolCall("c1", "payments_credit", { order_id: "O1", line_id: "L1", customer: "cust-1", amount: 3700, reason: "R8 gift: store credit; R5 label fee" }) }, { message: finalJson("handled", "credit issued") }]);
+  t.world.order.customer = "cust-1b"; t.world.order.gift = true;
+  await deliver(t.d(`q-${uid()}`, `T-${uid()}`));
+  assert.equal(t.world.calls.filter((c: any) => c.tool === "payments_credit").length, 1);
   t.done();
 });
 test("identity: a refund on a gift order is blocked", async () => {
@@ -158,5 +173,17 @@ test("approval: the webhook is acknowledged at once (accepted, not the case resu
   const second = await webhook(ev);
   assert.equal(second.accepted, true); await settled();
   assert.equal(refunds(t).length, 1);
+  t.done();
+});
+
+test("re-delivery: a case sent again later is dated by when it was first received", async () => {
+  const t = await setup([{ message: finalJson("handled", "first") }, { message: finalJson("handled", "again") }]);
+  const tk = `T-${uid()}`;
+  await deliver({ ...t.d(`q-${uid()}`, tk), virtual_now: "2026-12-14T19:30:00Z" });
+  await deliver({ ...t.d(`again-${uid()}`, tk), virtual_now: "2026-12-16T01:14:00Z" });
+  const users = t.llm.requests.map((r: any) => String(r.messages[1].content));
+  assert.match(users[0], /virtual_now: 2026-12-14T19:30:00Z/);
+  assert.match(users[1], /virtual_now: 2026-12-14T19:30:00Z/);
+  assert.match(users[1], /first received at 2026-12-14T19:30:00Z/);
   t.done();
 });

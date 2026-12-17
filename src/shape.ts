@@ -49,16 +49,33 @@ export function identityOf(v: unknown): string | undefined {
 
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|yes|1|gift)$/i.test(v.trim()));
 
-/** Why money must not move on this ticket and order, or null. Two cases the policy keeps for people:
- *  a gift order (R8: not refunded to the purchaser) and a requester who is not the customer on the order. */
-export function identityBlock(ticket: unknown, order: unknown): string | null {
-  if (!ticket || !order) return null;
+/** What the ticket and order say about who is asking: is the order a gift, and is the requester someone else. */
+export function identityFacts(ticket: unknown, order: unknown): { gift: boolean; mismatch: { ticket: string; order: string } | null } {
+  if (!ticket || !order) return { gift: false, mismatch: null };
   const tc = identityOf(deepFind(ticket, /^customer(_id)?$/i, v => identityOf(v) !== undefined));
   const oc = identityOf(deepFind(order, /^customer(_id)?$/i, v => identityOf(v) !== undefined));
   const gift = deepFind(order, /gift/i, truthy) !== undefined;
-  if (tc && oc && tc !== oc) return `the ticket's customer (${tc}) is not the customer on the order (${oc})${gift ? " and the order is a gift" : ""}`;
-  if (gift) return "the order is marked as a gift";
+  return { gift, mismatch: tc && oc && tc !== oc ? { ticket: tc, order: oc } : null };
+}
+
+/** Why this money tool must not run on this ticket and order, or null. From the Halden policy text:
+ *  R8 "A gift recipient gets store credit only": on a gift order, refunds are blocked and store credit is allowed.
+ *     The recipient is naturally not the customer who bought it, so a mismatch on a gift order is expected.
+ *  R9 "A return needs an order number or an email that matches the order. Without either, ask the customer and
+ *     take no other action": a requester who is not the order's customer, on an order that is not a gift, gets no
+ *     money until they confirm; the ticket waits on the customer. (Run 3 blocked gift credits here: wrong.) */
+export function moneyBlock(tool: string, ticket: unknown, order: unknown): string | null {
+  const { gift, mismatch } = identityFacts(ticket, order);
+  if (gift && /refund/.test(tool)) return "R8: this is a gift order, and a gift recipient gets store credit only. Do not refund. Issue store credit to the recipient (the ticket's customer) instead, if the other rules allow a return";
+  if (!gift && mismatch) return `R9: the ticket's customer (${mismatch.ticket}) is not the customer on the order (${mismatch.order}) and the order is not a gift. Ask the customer to confirm the order number and the email on the order, set the ticket to waiting_on_customer, and take no other action`;
   return null;
+}
+
+/** Kept for older callers: a short reason when anything about identity needs care, else null. */
+export function identityBlock(ticket: unknown, order: unknown): string | null {
+  const { gift, mismatch } = identityFacts(ticket, order);
+  if (mismatch) return `the ticket's customer (${mismatch.ticket}) is not the customer on the order (${mismatch.order})${gift ? " and the order is a gift" : ""}`;
+  return gift ? "the order is marked as a gift" : null;
 }
 
 /** Customer's earlier returns in the window, from a helpdesk_customer_returns result (count field or list length). */

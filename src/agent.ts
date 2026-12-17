@@ -8,13 +8,14 @@ import { discoveryNotes, changeNotes } from "./context.js";
 import { approvalLimitCents } from "./limits.js";
 import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from "./prefetch.js";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { unwrap, deepFind, identityBlock, priorReturns } from "./shape.js";
+import { unwrap, deepFind, moneyBlock, priorReturns } from "./shape.js";
+import { dataDir } from "./paths.js";
 
 /** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
 function logAction(productId: string, rec: Obj) {
   try {
-    mkdirSync("data/actions", { recursive: true });
-    appendFileSync(`data/actions/${productId}.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
+    mkdirSync(`${dataDir()}/actions`, { recursive: true });
+    appendFileSync(`${dataDir()}/actions/${productId}.jsonl`, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n");
   } catch { /* evidence file only */ }
 }
 
@@ -31,15 +32,6 @@ export const moneyAmount = (args: Obj): number => {
   for (const [k, raw] of Object.entries(args ?? {})) { const v = Number(raw); if (/amount|cents|price|total|value/i.test(k) && Number.isFinite(v) && v > 0) return v; }
   return 0;
 };
-/** The largest money figure (in cents) a customer wrote in a ticket, or null if the text names none.
- *  Numbers glued to letters or hyphens (order ids such as O7 or CKO-1, dates) are ignored. */
-export function askedCents(text: string): number | null {
-  const found = [...String(text).matchAll(/(?<![A-Za-z0-9-])\$?\s?(\d{1,6}(?:[.,]\d{1,2})?)(?![A-Za-z0-9-])/g)].map(m => Math.round(Number(m[1].replace(",", ".")) * 100)).filter(n => n > 0);
-  return found.length ? Math.max(...found) : null;
-}
-const ticketText = (result: unknown): string => {
-  try { const j = unwrap(result) as Obj; return String(j?.text ?? j?.ticket?.text ?? ""); } catch { return ""; }
-};
 const MONEY = /^payments_(refund|credit|exchange|replacement|label|issue_credit)$/;
 
 const SYSTEM = `You resolve deliveries for a client's customer-support desk. You act only through the tools you are given.
@@ -53,7 +45,9 @@ const SYSTEM = `You resolve deliveries for a client's customer-support desk. You
 - Platform notes: channel names are written without a leading # (for example refund-approvals). In a ticket result the customer's message is the top-level text field (ticket.text is empty for routine tickets). You may call several independent tools in one step. After your last action, reply with the final JSON straight away.
 - R5 (label fee): unless the return is Halden Trail's own error (wrong item, damaged on arrival, defective: R3), the shipping fee is not refunded and an $8 label fee (800 cents) is deducted ONCE per return. So a refund under R1 is the amount paid for the returned line, minus anything already refunded on it, minus 800. Name R5 in the reason. Never refund the full line price for an ordinary R1 return.
 - R11 (hand to a person) applies only when the customer has MORE than 3 earlier returns in the last 90 days (4 or more). Count only the earlier returns the harness lists; the current request is not one of them. Three earlier returns is not enough.
-- Gift orders and requesters who are not the customer on the order (R8, R9): never refund the purchaser. If the harness blocks a refund for this reason, do not retry it; set the ticket to with_person with a note that says why.
+- R8 gifts: a gift recipient gets store credit only, never a refund. On a gift order the person writing is usually not the buyer; that is expected. Give the recipient store credit (payments_credit) if the other rules allow the return.
+- R9 identification: a return needs an order number or an email that matches the order. If either is missing, or the requester is not the customer on a non-gift order, ask the customer for it, set the ticket to waiting_on_customer, and take no other action. If the harness blocks a money call, do what its message says; do not retry it unchanged.
+- R6 cap: a refund or credit never exceeds what was paid for the returned items, less anything already refunded on them. This also caps any bonus a change order adds: compute the credit, add the bonus, then cap it.
 - Always finish a ticket you handled by setting its status: "solved" after a completed refund or answer, or "with_person" if a person must decide. Never leave a handled ticket "open".
 - Deliveries that are not tickets (for example schedule.* jobs) move no money. Post or reply only what the tool results back up; never say that nothing happened, or that something did, without having read it. If nothing needs doing, do nothing and answer handled with "no action needed".
 - When finished, reply with JSON only: {"status":"handled"|"deferred"|"rejected","summary":"one or two sentences"}`;
@@ -141,9 +135,6 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
   const limit = o.decision === "rejected" ? 0 : await approvalLimitCents(o.productId, o.deadlineMs);
   const allowance = o.decision === "rejected" ? 0 : Math.max(limit ?? Infinity, o.approvedCents ?? 0);
   let spent = 0;
-  let ceiling: number | null = null; // most the customer asked for, once the ticket has been read
-  const noteTicket = (result: unknown) => { const c = askedCents(ticketText(result)); if (c !== null) ceiling = c; };
-  for (const m of messages) if (m.role === "tool" && m.tool_call_id?.startsWith("pre-")) noteTicket(m.content);
   let moneyCalls = 0, acted = false;
   const failedMoney = new Set<string>(); // money tools whose last call errored (not blocked on purpose)
   const settle = (r: Outcome): Outcome => r.status === "handled" && failedMoney.size
@@ -162,11 +153,8 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         if (MONEY.test(name) && ++moneyCalls > MAX_MONEY_CALLS) throw new Error("money action limit reached for this delivery");
         if (MONEY.test(name) && !o.ticketId) throw new Error("BLOCKED by the harness: this delivery has no ticket, so no money may move. Do not retry; finish with status handled and say no action was needed.");
         if (MONEY.test(name)) {
-          const why = identityBlock(ticketData, orderData);
-          const mismatch = why && /not the customer on the order/.test(why);
-          if (mismatch || (why && name === "payments_refund")) {
-            throw new Error(`BLOCKED by the harness: ${why}. R8/R9: do not refund the purchaser and do not move money for someone who is not the customer on the order. Do not retry. Set the ticket to with_person with a note that says why${why && !mismatch ? ", or issue store credit only if the policy offers it for gifts" : ""}.`);
-          }
+          const why = moneyBlock(name, ticketData, orderData);
+          if (why) throw new Error(`BLOCKED by the harness: ${why}. Do not retry this call unchanged.`);
         }
         if (name === "payments_refund") {
           const reason = String(args.reason ?? "");
@@ -177,9 +165,6 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         }
         const amt = MONEY.test(name) ? moneyAmount(args) : 0;
         if (MONEY.test(name) && name !== "payments_label" && amt === 0) console.warn(`approval guard: ${name} carries no recognisable amount, so the limit cannot be enforced on it. args=${JSON.stringify(Object.keys(args))}`);
-        if (amt > 0 && ceiling !== null && spent + amt > ceiling) {
-          throw new Error(`BLOCKED by the harness: the customer asked for at most ${ceiling} cents and this would move ${spent + amt}. Do not retry with a larger amount. Refund at most what the customer asked for, or set the ticket to with_person.`);
-        }
         if (amt > 0 && spent + amt > allowance) {
           throw new Error(`BLOCKED by the harness: moving ${amt} (total ${spent + amt} this delivery) is above the approval limit${o.decision === "rejected" ? " (approval was rejected: no money may move)" : ` of ${allowance}`}. Do not retry. Request approval with teamchat_request_approval and finish with status "deferred".`);
         }
@@ -191,7 +176,6 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         out = cachedPolicy !== undefined ? cachedPolicy : await w.callRaw(name, send);
         if (mutating.has(name) || /^(helpdesk_customer_returns|payments_find_orders)$/.test(name)) logAction(o.productId, { ticket: o.ticketId, tool: name, args, result: JSON.stringify(out).slice(0, 500) });
         seen(name, out);
-        if (name === "helpdesk_get_ticket") noteTicket(out);
         if (mutating.has(name)) acted = true;
         spent += amt;
         if (name === "teamchat_request_approval") {
