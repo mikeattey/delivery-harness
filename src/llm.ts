@@ -65,7 +65,7 @@ function ledger(rec: object) {
 }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-export async function chat(opts: { messages: Msg[]; tools: ToolDef[]; deadlineMs: number; label: string; session?: Session }): Promise<Msg> {
+export async function chat(opts: { messages: Msg[]; tools: ToolDef[]; deadlineMs: number; label: string; session?: Session; extra?: Record<string, unknown> }): Promise<Msg> {
   const list = providers();
   if (!list.length) throw new Error("no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env");
   const session = opts.session ?? newSession();
@@ -91,7 +91,7 @@ export async function chat(opts: { messages: Msg[]; tools: ToolDef[]; deadlineMs
       res = await fetch(`${p.base}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
-        body: JSON.stringify({ model: p.model, messages: opts.messages, tools: opts.tools.length ? opts.tools : undefined, temperature: p.temperature, max_tokens: MAX_TOKENS }),
+        body: JSON.stringify({ model: p.model, messages: opts.messages, tools: opts.tools.length ? opts.tools : undefined, temperature: p.temperature, max_tokens: MAX_TOKENS, ...opts.extra }), // extra: provider-specific fields (the examiner turns Nemotron's thinking off)
         signal: AbortSignal.timeout(Math.min(opts.deadlineMs - Date.now() - 1000, TIMEOUT_MS)),
       });
     } catch (e) {

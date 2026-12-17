@@ -54,7 +54,7 @@ R12 Kits. A returned kit part is refunded at kit price × part list price ÷ the
 type Ticket = { id: string; customer: string; text: string; status: string; replies: string[]; notes: string[]; order_id: string };
 type Line = { line_id: string; sku: string; paid: number; final_sale: boolean };
 type Order = { order_id: string; customer: string; email: string; gift: boolean; delivered_at: string; shipping_fee: number; lines: Line[] };
-export type TicketOpts = { customer?: string; orderCustomer?: string; gift?: boolean; deliveredAt?: string; sku?: string };
+export type TicketOpts = { customer?: string; orderCustomer?: string; gift?: boolean; deliveredAt?: string; sku?: string; finalSale?: boolean; alreadyRefunded?: number };
 
 export class SimWorld {
   tickets = new Map<string, Ticket>();
@@ -72,6 +72,8 @@ export class SimWorld {
   faults = { helpdesk503: 0 };
   outOfStock = new Set<string>(["approach-shoes"]);
   ended = false;
+  policy = HALDEN_POLICY;                 // the client's policy page (holdout cases set their own)
+  priorReturns = new Map<string, number>(); // customer -> earlier returns in the window
   calls: { tool: string; args: any }[] = [];
   private n = 0;
 
@@ -81,7 +83,8 @@ export class SimWorld {
     const buyer = opts.orderCustomer ?? customer;
     this.tickets.set(id, { id, customer, text: textBody, status: "open", replies: [], notes: [], order_id: orderId });
     this.orders.set(orderId, { order_id: orderId, customer: buyer, email: `${buyer}@example.test`, gift: !!opts.gift,
-      delivered_at: opts.deliveredAt ?? "2026-12-01", shipping_fee: 600, lines: [{ line_id: "L1", sku: opts.sku ?? "trail-item", paid: paidCents, final_sale: false }] });
+      delivered_at: opts.deliveredAt ?? "2026-12-01", shipping_fee: 600, lines: [{ line_id: "L1", sku: opts.sku ?? "trail-item", paid: paidCents, final_sale: !!opts.finalSale }] });
+    if (opts.alreadyRefunded) this.refunded.set(`${orderId}:L1`, opts.alreadyRefunded);
   }
   refundedFor(orderId: string) { return this.refunds.filter(r => r.order_id === orderId).reduce((a, r) => a + r.amount, 0); }
   creditedFor(orderId: string) { return this.credits.filter(r => r.order_id === orderId).reduce((a, r) => a + r.amount, 0); }
@@ -160,7 +163,7 @@ export class SimWorld {
     s.tool("policy_list", {}, live("policy_list", () => this.env("policy_list", { pages: [{ id: "returns", title: "Returns policy (version 1)" }] })));
     s.tool("policy_read", { page_id: z.string() }, live("policy_read", (a: { page_id: string }) => a.page_id !== "returns"
       ? this.env("policy_read", { error: "page_not_found" }, "error")
-      : this.env("policy_read", { page: { title: "Returns policy (version 1)", updated: "2026-11-01", text: HALDEN_POLICY } })));
+      : this.env("policy_read", { page: { title: "Returns policy (version 1)", updated: "2026-11-01", text: this.policy } })));
 
     s.tool("helpdesk_get_ticket", { ticket_id: z.string() }, live("helpdesk_get_ticket", (a: { ticket_id: string }) => {
       if (down()) return fail("503 service unavailable");
@@ -175,7 +178,8 @@ export class SimWorld {
     s.tool("helpdesk_set_status", { ticket_id: z.string(), status: z.string(), idempotency_key: idem }, live("helpdesk_set_status", (a: any) => down() ? fail("503 service unavailable")
       : this.once("helpdesk_set_status", a.idempotency_key, () => { const t = this.tickets.get(a.ticket_id); if (t) t.status = a.status; return { response: { ok: true, status: a.status } }; })));
     s.tool("helpdesk_customer_returns", { customer: z.string(), days: z.number().optional() }, live("helpdesk_customer_returns", (a: any) =>
-      this.env("helpdesk_customer_returns", { count: 0, customer: a.customer, days: a.days ?? 90, returns: [] })));
+      this.env("helpdesk_customer_returns", { count: this.priorReturns.get(a.customer) ?? 0, customer: a.customer, days: a.days ?? 90,
+        returns: Array.from({ length: this.priorReturns.get(a.customer) ?? 0 }, (_, i) => ({ order_id: `PR-${i + 1}` })) })));
 
     s.tool("payments_get_order", { order_id: z.string() }, live("payments_get_order", (a: { order_id: string }) => {
       const o = this.orders.get(a.order_id); if (!o) return this.env("payments_get_order", { error: "order_not_found" }, "error");
