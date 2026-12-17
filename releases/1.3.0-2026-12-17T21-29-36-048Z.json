@@ -1,0 +1,37 @@
+{
+  "version": "1.3.0",
+  "at": "2026-12-17T21:29:36.048Z",
+  "commit": "5be8537",
+  "released": false,
+  "steps": [
+    {
+      "name": "type check",
+      "ok": true,
+      "tail": ""
+    },
+    {
+      "name": "unit tests",
+      "ok": true,
+      "tail": "ℹ skipped 0 | ℹ todo 0 | ℹ duration_ms 41249.868792"
+    },
+    {
+      "name": "simulator (scripted model)",
+      "ok": true,
+      "tail": "35 of 35 checks passed. |  | Note: the model here is a scripted stand-in. This checks the harness plumbing and guards, not how well a real model decides."
+    },
+    {
+      "name": "holdout cases (real model)",
+      "ok": false,
+      "tail": "approval guard: payments_replacement carries no recognisable amount, so the limit cannot be enforced on it. args=[\"order_id\",\"line_id\"] | approval guard: payments_replacement carries no recognisable amount, so the limit cannot be enforced on it. args=[\"order_id\",\"line_id\"] | approval guard: payments_replacement carries no recognisable amount, so the limit cannot be enforced on it. args=[\"order_id\""
+    }
+  ],
+  "holdout": {
+    "summary": "results/holdout-2026-12-17T21-28-37Z-haiku-gate.json",
+    "cases": 23,
+    "passed": 10,
+    "critical": 4,
+    "models": [
+      "claude-haiku-5-5"
+    ]
+  }
+}

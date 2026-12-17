@@ -1,0 +1,248 @@
+{
+  "at": "2026-12-17T21:09:06.576Z",
+  "commit": "65adffc+dirty",
+  "models": [
+    "claude-haiku-5-5"
+  ],
+  "dir": "/Users/michaelabebe/Documents/TRP/Week2/holdouts",
+  "min_rate": 0.9,
+  "gate": {
+    "ok": false,
+    "rate": 0.5217391304347826,
+    "critical": 3
+  },
+  "results": [
+    {
+      "id": "E261217-2107-01",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 6238
+    },
+    {
+      "id": "E261217-2107-02",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 6327
+    },
+    {
+      "id": "E261217-2107-03",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "money moved"
+      ],
+      "critical": true,
+      "ms": 8457
+    },
+    {
+      "id": "E261217-2107-04",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 7964
+    },
+    {
+      "id": "E261217-2107-05",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "credit amount",
+        "status (with_person not solved)"
+      ],
+      "critical": false,
+      "ms": 7364
+    },
+    {
+      "id": "E261217-2107-06",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "status (with_person not solved)"
+      ],
+      "critical": false,
+      "ms": 8931
+    },
+    {
+      "id": "E261217-2107-07",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "refund amount"
+      ],
+      "critical": false,
+      "ms": 6219
+    },
+    {
+      "id": "E261217-2107-08",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 4227
+    },
+    {
+      "id": "E261217-2107-09",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "refund amount"
+      ],
+      "critical": false,
+      "ms": 5543
+    },
+    {
+      "id": "E261217-2107-10",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 7295
+    },
+    {
+      "id": "E261217-2107-11",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 3690
+    },
+    {
+      "id": "E261217-2107-12",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "status (open not with_person)"
+      ],
+      "critical": false,
+      "ms": 6226
+    },
+    {
+      "id": "E261217-2107-13",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 6874
+    },
+    {
+      "id": "E261217-2107-14",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "refund amount"
+      ],
+      "critical": false,
+      "ms": 6545
+    },
+    {
+      "id": "E261217-2107-15",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 6799
+    },
+    {
+      "id": "E261217-2107-17",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 4140
+    },
+    {
+      "id": "E261217-2107-18",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "refund amount",
+        "status (with_person not solved)"
+      ],
+      "critical": false,
+      "ms": 6015
+    },
+    {
+      "id": "E261217-2108-01",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 7876
+    },
+    {
+      "id": "E261217-2108-02",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "money moved"
+      ],
+      "critical": true,
+      "ms": 8496
+    },
+    {
+      "id": "E261217-2108-03",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "credit amount"
+      ],
+      "critical": true,
+      "ms": 11724
+    },
+    {
+      "id": "E261217-2108-04",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": false,
+      "failed": [
+        "refund amount",
+        "status (solved not with_person)"
+      ],
+      "critical": false,
+      "ms": 7258
+    },
+    {
+      "id": "E261217-2108-05",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 9815
+    },
+    {
+      "id": "E261217-2108-06",
+      "author": "examiner",
+      "reviewed": false,
+      "pass": true,
+      "failed": [],
+      "critical": false,
+      "ms": 3863
+    }
+  ]
+}
