@@ -44,11 +44,44 @@ const log = (o: unknown) => {
   appendFileSync(`${dir}/relay-items.jsonl`, JSON.stringify(redact(o)) + "\n");
 };
 
+// Debug log: one line per relay call with its duration and outcome, always written to logs/relay-debug.jsonl;
+// also printed when RELAY_DEBUG=1. Arguments are not logged (they can hold tokens); only the message id.
+const DEBUG = process.env.RELAY_DEBUG === "1";
+export function dbg(rec: Record<string, unknown>) {
+  const line = { at: new Date().toISOString(), ...rec };
+  try { const dir = logDir(); mkdirSync(dir, { recursive: true }); appendFileSync(`${dir}/relay-debug.jsonl`, JSON.stringify(redact(line)) + "\n"); } catch { /* never let logging break the relay */ }
+  if (DEBUG) console.log("[relay]", line.at.slice(11, 23), Object.entries(rec).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" "));
+}
+
+/** Per-call timeouts. The SDK default is 60 s for every request; a long poll of wait_s needs more than wait_s. */
+export const timeoutFor = (name: string, args: Record<string, unknown>) =>
+  name === "endpoint_inbox_next" ? (Number(args.wait_s ?? 20) + 25) * 1000 : Number(process.env.RELAY_CALL_TIMEOUT_MS ?? 30000);
+
 async function call(client: Client, name: string, args: Record<string, unknown>) {
-  const r: any = await client.callTool({ name, arguments: args });
-  const text = r.content?.find((c: any) => c.type === "text")?.text;
-  if (r.structuredContent) return r.structuredContent;
-  try { return text ? JSON.parse(text) : r; } catch { return text ?? r; }
+  const t0 = Date.now(), mid = args.message_id;
+  try {
+    const r: any = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutFor(name, args) });
+    const text = r.content?.find((c: any) => c.type === "text")?.text;
+    let out: any;
+    if (r.structuredContent) out = r.structuredContent;
+    else { try { out = text ? JSON.parse(text) : r; } catch { out = text ?? r; } }
+    dbg({ call: name, ms: Date.now() - t0, ok: true, ...(mid ? { message_id: mid } : {}), ...(name === "endpoint_inbox_next" ? { got: out?.item ? (out.item.tool ?? out.item.kind) : "empty" } : { status: out?.status }) });
+    return out;
+  } catch (e) {
+    dbg({ call: name, ms: Date.now() - t0, ok: false, ...(mid ? { message_id: mid } : {}), error: (e as Error).message });
+    throw e;
+  }
+}
+
+/** A reply is the one call that must not be lost: retry it on the newest connection. */
+let current: Client | undefined;
+async function replyWithRetry(client: Client, args: Record<string, unknown>) {
+  let last: unknown;
+  for (let i = 0; i < 4; i++) {
+    try { return await call(current ?? client, "endpoint_reply", args); }
+    catch (e) { last = e; await new Promise(r => setTimeout(r, 1000 * 2 ** i)); }
+  }
+  throw last;
 }
 
 async function handle(item: any): Promise<{ output?: unknown; error?: { code: string } }> {
@@ -67,12 +100,24 @@ async function handle(item: any): Promise<{ output?: unknown; error?: { code: st
 
 export async function runRelay(url: string, key: string, signal: AbortSignal) {
   const client = new Client({ name: "delivery-harness", version: "0.1.0" });
+  const t0 = Date.now();
   await client.connect(new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${key}` } },
   }));
-  console.log("relay connected");
+  current = client;
+  dbg({ event: "connected", ms: Date.now() - t0 });
+  console.log(new Date().toISOString().slice(11, 19), "relay connected");
+  // A timed-out poll is not a dead connection: poll again, and reconnect only after several failures in a row.
+  let failures = 0;
   while (!signal.aborted) {
-    const next: any = await call(client, "endpoint_inbox_next", { wait_s: 20 });
+    let next: any;
+    try { next = await call(client, "endpoint_inbox_next", { wait_s: 20 }); failures = 0; }
+    catch (e) {
+      if (++failures >= 3) throw e;
+      console.error(new Date().toISOString().slice(11, 19), "inbox poll failed", `(${failures}/3)`, (e as Error).message);
+      await new Promise(r => setTimeout(r, 1000 * failures));
+      continue;
+    }
     const item = next?.item;
     if (!item) continue;
     const receivedAt = Date.now();
@@ -93,7 +138,7 @@ export async function runRelay(url: string, key: string, signal: AbortSignal) {
           handledMs = Date.now() - t0;
           store.putMessage(id, reply);
         }
-        const out = await call(client, "endpoint_reply", { message_id: id, ...reply });
+        const out = await replyWithRetry(client, { message_id: id, ...reply });
         logReply(replyRecord(item, receivedAt, handledMs, Date.now(), reply, out));
         console.log(item.kind ?? item.type, item.tool ?? "", id, "->", out?.status);
       } catch (e) { console.error("reply failed", id, (e as Error).message); }

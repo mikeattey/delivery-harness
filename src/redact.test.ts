@@ -17,3 +17,9 @@ test("replyRecord measures pickup lag, handling time and deadline margin", async
   assert.equal(r.since_sent_ms, 50000); assert.equal(r.deadline_margin_ms, 70000); assert.equal(r.outcome, "handled");
   assert.equal(replyRecord(item, sent, 0, sent + 1, { error: { code: "internal_error" } }, null).outcome, "error:internal_error");
 });
+
+test("relay long poll gets more time than its wait; other calls the default", async () => {
+  const { timeoutFor } = await import("./relay.js");
+  assert.equal(timeoutFor("endpoint_inbox_next", { wait_s: 20 }), 45000);
+  assert.equal(timeoutFor("endpoint_reply", {}), 30000);
+});
