@@ -34,6 +34,7 @@ export const store = {
     for (const r of rows) { let b: any = {}; try { b = JSON.parse(r.body); } catch { /* keep */ } if (r.order_id === productId || b.product_id === productId) db.prepare("DELETE FROM orders WHERE order_id=?").run(r.order_id); }
     db.prepare("DELETE FROM deliveries WHERE product_id=?").run(productId);
     db.prepare("DELETE FROM approvals WHERE product_id=?").run(productId);
+    db.prepare("DELETE FROM versions WHERE product_id=?").run(productId); // a new run starts on 1.0.0, not the last run's change
   },
   deleteOrder: (id: string) => db.prepare("DELETE FROM orders WHERE order_id=?").run(id),
   getDelivery: (id: string) =>
