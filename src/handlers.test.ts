@@ -25,7 +25,10 @@ test("a new run reusing an order id is not a repeat; the same run repeating is",
   assert.deepEqual(a, b);
   const { store } = require_store();
   store.putDelivery(`d-${id}`, id, "ticket.created", {}, { status: "handled" });
+  store.putVersion(id, { version: "1.1.0", changes: [{ id: "old-change", text: "old" }] } as any, "green");
+  store.switchTo(id, "1.1.0");
   submitOrder({ ...o1, run_id: "runB" });
+  assert.equal(store.liveVersion(id).version, "1.0.0"); // the old run's change order is not live in the new run
   assert.equal(store.getOrder(id)?.run_id, "runB");      // replaced by the new run's order
   assert.equal(store.getDelivery(`d-${id}`), undefined); // the old run's cached results are gone
 });
