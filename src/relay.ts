@@ -47,6 +47,8 @@ const log = (o: unknown) => {
 // Debug log: one line per relay call with its duration and outcome, always written to logs/relay-debug.jsonl;
 // also printed when RELAY_DEBUG=1. Arguments are not logged (they can hold tokens); only the message id.
 const DEBUG = process.env.RELAY_DEBUG === "1";
+/** "fetch failed" hides the network error; its cause says which (connect timeout, reset, DNS). */
+export const why = (e: unknown) => { const x = e as any; return [x?.message, x?.cause?.code, x?.cause?.message].filter(Boolean).join(" | "); };
 export function dbg(rec: Record<string, unknown>) {
   const line = { at: new Date().toISOString(), ...rec };
   try { const dir = logDir(); mkdirSync(dir, { recursive: true }); appendFileSync(`${dir}/relay-debug.jsonl`, JSON.stringify(redact(line)) + "\n"); } catch { /* never let logging break the relay */ }
@@ -68,7 +70,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
     dbg({ call: name, ms: Date.now() - t0, ok: true, ...(mid ? { message_id: mid } : {}), ...(name === "endpoint_inbox_next" ? { got: out?.item ? (out.item.tool ?? out.item.kind) : "empty" } : { status: out?.status }) });
     return out;
   } catch (e) {
-    dbg({ call: name, ms: Date.now() - t0, ok: false, ...(mid ? { message_id: mid } : {}), error: (e as Error).message });
+    dbg({ call: name, ms: Date.now() - t0, ok: false, ...(mid ? { message_id: mid } : {}), error: why(e) });
     throw e;
   }
 }
@@ -101,9 +103,10 @@ async function handle(item: any): Promise<{ output?: unknown; error?: { code: st
 export async function runRelay(url: string, key: string, signal: AbortSignal) {
   const client = new Client({ name: "delivery-harness", version: "0.1.0" });
   const t0 = Date.now();
+  // The handshake gets 15 s, not the SDK's 60 s: when Sim Hours drops a connection, trying again is faster than waiting.
   await client.connect(new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${key}` } },
-  }));
+  }), { timeout: Number(process.env.RELAY_CONNECT_TIMEOUT_MS ?? 15000) });
   current = client;
   dbg({ event: "connected", ms: Date.now() - t0 });
   console.log(new Date().toISOString().slice(11, 19), "relay connected");
@@ -114,7 +117,7 @@ export async function runRelay(url: string, key: string, signal: AbortSignal) {
     try { next = await call(client, "endpoint_inbox_next", { wait_s: 20 }); failures = 0; }
     catch (e) {
       if (++failures >= 3) throw e;
-      console.error(new Date().toISOString().slice(11, 19), "inbox poll failed", `(${failures}/3)`, (e as Error).message);
+      console.error(new Date().toISOString().slice(11, 19), "inbox poll failed", `(${failures}/3)`, why(e));
       await new Promise(r => setTimeout(r, 1000 * failures));
       continue;
     }

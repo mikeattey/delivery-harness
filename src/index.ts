@@ -1,4 +1,4 @@
-import { runRelay, dbg } from "./relay.js";
+import { runRelay, dbg, why } from "./relay.js";
 
 const url = process.env.SIMHOURS_RELAY_URL ?? "https://simhours.10academy.org/api/mcp/relay";
 const key = process.env.SIMHOURS_RELAY_KEY;
@@ -12,8 +12,8 @@ for (let wait = 1000; !ac.signal.aborted; wait = Math.min(wait * 2, 30000)) {
   try { await runRelay(url, key, ac.signal); wait = 500; }
   catch (e) {
     if (Date.now() - started > 60000) wait = 1000; // it was up for a while: start the backoff again
-    console.error(new Date().toISOString().slice(11, 19), "relay error:", (e as Error).message, `retry in ${wait} ms`);
-    dbg({ event: "reconnect", error: (e as Error).message, wait_ms: wait });
+    console.error(new Date().toISOString().slice(11, 19), "relay error:", why(e), `retry in ${wait} ms`);
+    dbg({ event: "reconnect", error: why(e), wait_ms: wait, up_ms: Date.now() - started });
     await new Promise(r => setTimeout(r, wait));
   }
 }
