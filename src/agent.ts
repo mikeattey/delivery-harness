@@ -10,7 +10,7 @@ import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from
 import { appendFileSync, mkdirSync } from "node:fs";
 import { unwrap, deepFind, moneyBlock, priorReturns, refused, identityFacts } from "./shape.js";
 import { dataDir } from "./paths.js";
-import { rulesFrom, ruleLines, labelFeeBlock } from "./clientRules.js";
+import { rulesFrom, ruleLines, labelFeeBlock, customerApprovalBlock } from "./clientRules.js";
 
 /** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
 function logAction(productId: string, rec: Obj) {
@@ -186,6 +186,10 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         if (name === "payments_refund") {
           const fee = labelFeeBlock(rules, String(args.reason ?? ""));
           if (fee) throw new Error(`BLOCKED by the harness: ${fee}. Do not retry unchanged.`);
+        }
+        { // every tool that changes something, whether or not its schema takes an idempotency key (reads are let through)
+          const why = customerApprovalBlock(rules, name, [ticketData, orderData], o.decision === "approved");
+          if (why) throw new Error(`BLOCKED by the harness: ${why}. Do not retry this call.`);
         }
         const amt = MONEY.test(name) ? moneyAmount(args) : 0;
         // The same money on the same order already moved for ANOTHER ticket (a duplicate complaint): do not pay it again.
