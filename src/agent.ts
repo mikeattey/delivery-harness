@@ -208,6 +208,12 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
           const why = moneyBlock(name, ticketData, orderData, rules);
           if (why) throw new Error(`BLOCKED by the harness: ${why}. Do not retry this call unchanged.`);
         }
+        if (name === "teamchat_request_approval" && o.ticketId) {
+          // Larkspur run 4: LK-6 asked for approval again after every decision (ap_2 to ap_16). Two requests per ticket at most.
+          const k = `apreq|${o.productId}|${o.ticketId}`, n = Number(store.getConfig(k) ?? 0);
+          if (n >= Number(process.env.MAX_APPROVAL_REQUESTS ?? 2)) throw new Error(`BLOCKED by the harness: approval for ticket ${o.ticketId} has already been requested ${n} times. Do not request it again. If an approval was decided "approved", carry out the approved action once; otherwise finish with status "deferred".`);
+          store.putConfig(k, String(n + 1));
+        }
         if (name === "payments_refund") {
           const fee = labelFeeBlock(rules, String(args.reason ?? ""));
           if (fee) throw new Error(`BLOCKED by the harness: ${fee}. Do not retry unchanged.`);

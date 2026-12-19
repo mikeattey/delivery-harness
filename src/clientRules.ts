@@ -132,7 +132,7 @@ export function ruleLines(r: ClientRules): string[] {
   }
   if (r.giftCreditOnly) out.push(`- ${r.giftCreditOnly.clause} gifts: a gift recipient gets store credit only, never a refund. On a gift order the person writing is usually not the buyer; that is expected. Give the recipient store credit (payments_credit) if the other rules allow the return.`);
   if (r.idMatch) out.push(`- ${r.idMatch.clause} identification: a return needs an order number or an email that matches the order. If either is missing, or the requester is not the customer on a non-gift order, ask the customer for it, set the ticket to waiting_on_customer, and take no other action.`);
-  if (r.approvalForCustomers) { const a = r.approvalForCustomers; out.push(`- ${a.clause} approval: for customers whose id starts with ${a.prefix}, any refund, credit or change (skip, pause, swap, cancel, address) waits for approval${a.approver ? ` from ${a.approver}` : ""}${a.channel ? ` in ${a.channel}` : ""} first. Request it and defer; the harness blocks the change until it is approved.`); }
+  if (r.approvalForCustomers) { const a = r.approvalForCustomers; out.push(`- ${a.clause} approval: for customers whose id starts with ${a.prefix}, any refund, credit or change (skip, pause, swap, cancel, address) waits for approval${a.channel ? ` in ${a.channel}` : ""} first. Request it and defer; the harness blocks the change until it is approved.`); }
   if (r.cap) out.push(`- ${r.cap.clause} cap: a refund or credit never exceeds what was paid for the returned items, less anything already refunded on them. This also caps any bonus a change order adds: compute the credit, add the bonus, then cap it.`);
   return out;
 }

@@ -143,7 +143,7 @@ export async function webhook(envelope: Obj, _ctx: Ctx = {}): Promise<Obj> {
     let w: World | undefined;
     try {
       w = await World.connect(order.world.mcp_url, order.world.app_token);
-      const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once; if rejected, tell the customer and set the ticket status appropriately.`;
+      const user = `Approval ${d.approval_id} (subject: ${JSON.stringify(d.subject)}, amount: ${d.amount}) was decided: ${d.decision} by ${d.by}.\nThe original delivery was request_id ${ap.request_id}, ticket ${ap.ticket_id}. Finish that case: if approved, carry out the approved action once (an approval decided in the channel counts, whoever decided it; do not request it again); if rejected, tell the customer and set the ticket status appropriately.`;
       const decision = d.decision === "approved" ? "approved" : "rejected"; // anything but an explicit approval moves no money
       const o = await withLock(`${ap.product_id}|${ap.ticket_id}`, () => runAgent(w!, { scope: `approval:${ap.approval_id}`, requestId: ap.request_id, productId: ap.product_id, ticketId: ap.ticket_id, user, deadlineMs: Date.now() + CONTINUATION_MS, decision, approvedCents: Number(d.amount) || 0, approvedBy: String(d.by ?? "") }));
       if (o.status === "rejected") store.reopenApproval(ap.approval_id); // it did not finish: a repeat of the event may try again
