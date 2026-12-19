@@ -24,7 +24,8 @@ export const isRead = (name: string) => /^(tools\/list|view|world_brief)$|(^|_)(
 export function transient(e: unknown, dropped: boolean): boolean {
   const m = `${(e as Error)?.message ?? e} ${(e as any)?.cause?.code ?? ""}`;
   if (/server is busy|service_unavailable|\b50[234]\b|Bad Gateway|Gateway Time-?out|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|UND_ERR_CONNECT/i.test(m)) return true;
-  return dropped && /MCP error 0\b|ECONNRESET|socket hang up|fetch failed|terminated|other side closed/i.test(m);
+  // A 500 page from the front proxy (Larkspur run 2, 19:46-19:55 EAT) is retried where a repeat is safe: connect and reads.
+  return dropped && /MCP error 0\b|ECONNRESET|socket hang up|fetch failed|terminated|other side closed|500 Internal Server Error/i.test(m);
 }
 
 const ALIASES: Record<string, string[]> = {

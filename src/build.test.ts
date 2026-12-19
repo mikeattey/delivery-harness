@@ -106,6 +106,9 @@ test("busy or unreachable is retried for any call; a lost answer only for reads"
   assert.equal(transient(new Error("MCP error 0: "), false), false); // a write may have run: do not repeat it
   assert.equal(transient(new Error("MCP error 0: "), true), true);
   assert.equal(transient(new Error("payments_refund failed: exceeds_remaining"), true), false);
+  const proxy500 = new Error("Streamable HTTP error: Error POSTing to endpoint: <html><head><title>500 Internal Server Error</title></head></html>");
+  assert.equal(transient(proxy500, true), true);  // connect or read: safe to repeat
+  assert.equal(transient(proxy500, false), false); // a write may have run behind the proxy: do not repeat it
   assert.ok(isRead("helpdesk_get_ticket") && isRead("payments_find_order") && isRead("helpdesk_customer_returns") && isRead("view"));
   assert.ok(!isRead("payments_refund") && !isRead("helpdesk_reply") && !isRead("helpdesk_set_status") && !isRead("report_change_live"));
 });
