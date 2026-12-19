@@ -10,7 +10,7 @@ import { argName, loadPolicy, policyAnswer, readWithRetry, SKIP_SIGNATURE } from
 import { appendFileSync, mkdirSync } from "node:fs";
 import { unwrap, deepFind, moneyBlock, priorReturns, refused, identityFacts } from "./shape.js";
 import { dataDir } from "./paths.js";
-import { rulesFrom, ruleLines, labelFeeBlock, customerApprovalBlock } from "./clientRules.js";
+import { rulesFrom, ruleLines, labelFeeBlock, customerApprovalBlock, wrongApprover } from "./clientRules.js";
 
 /** One line per tool call a delivery made, for tracing what the harness actually did to the client's world. */
 function logAction(productId: string, rec: Obj) {
@@ -98,7 +98,7 @@ function parseOutcome(text: string | null | undefined, didAct: boolean): Outcome
   return didAct ? { status: "handled", summary: (text ?? "").slice(0, 2000) } : { status: "rejected", summary: "model gave no usable answer" };
 }
 
-export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; orderId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number; version?: Version }): Promise<Outcome> {
+export async function runAgent(w: World, o: { scope: string; requestId: string; productId: string; ticketId?: string; orderId?: string; user: string; deadlineMs: number; decision?: "approved" | "rejected"; approvedCents?: number; approvedBy?: string; version?: Version }): Promise<Outcome> {
   const version = o.version ?? store.liveVersion(o.productId); // pinned for the whole delivery (blue-green)
   const tools = await w.tools();
   const { defs, mutating } = toOpenAiTools(tools);
@@ -209,8 +209,10 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
           if (fee) throw new Error(`BLOCKED by the harness: ${fee}. Do not retry unchanged.`);
         }
         { // every tool that changes something, whether or not its schema takes an idempotency key (reads are let through)
-          const why = customerApprovalBlock(rules, name, [ticketData, orderData], o.decision === "approved");
-          if (why) throw new Error(`BLOCKED by the harness: ${why}. Do not retry this call.`);
+          // An approval from someone other than the person the rule names does not count (Larkspur run 2: LK-6, office-, approved by Aoife, not Tomás).
+          const wrong = o.decision === "approved" ? wrongApprover(rules, [ticketData, orderData], o.approvedBy ?? "") : null;
+          const why = customerApprovalBlock(rules, name, [ticketData, orderData], o.decision === "approved" && !wrong);
+          if (why) throw new Error(`BLOCKED by the harness: ${wrong ? `${wrong}. ` : ""}${why}. Do not retry this call.`);
         }
         const amt = MONEY.test(name) ? moneyAmount(args) : 0;
         // The same money on the same order already moved for ANOTHER ticket (a duplicate complaint): do not pay it again.

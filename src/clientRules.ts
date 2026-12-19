@@ -20,7 +20,7 @@ export type ClientRules = {
   approvalLimit?: Clause & { cents: number };
   /** Some customers need a named person's approval before ANY money or change (Larkspur: "customer ids starting office-
    *  ... any refund or change on an office order needs my approval in #office-orders first"). */
-  approvalForCustomers?: Clause & { prefix: string; channel?: string };
+  approvalForCustomers?: Clause & { prefix: string; channel?: string; approver?: string };
 };
 
 /** The text as lines, with JSON-escaped newlines undone (the harness keeps raw policy_read results). */
@@ -84,7 +84,13 @@ export function rulesFrom(policy: string, notes = "", changes = ""): ClientRules
   if (pre) {
     const line = all.find(l => pre.m.input === l) ?? "";
     const channel = line.match(/approv\w*[^.\n]*?\bin #?([a-z0-9][a-z0-9_-]+)/i)?.[1];
-    r.approvalForCustomers = { clause: pre.clause, prefix: pre.m[1], ...(channel ? { channel } : {}) };
+    // Who must approve: "Tomas's approval", or a ledger row whose speaker says "my approval" (| tomas | "... my approval ...").
+    const who = (l: string) => l.match(/\b([A-Z][\p{L}]+)'s approval/u)?.[1]
+      // the speaker of a "my approval" quote: ledger prompt text `(tomas: "... my approval ...")`, a table row `| tomas | "..."`, or a note line `tomas: ...`
+      ?? l.match(/(?:\(|\|\s*|^)([\p{L}][\p{L}' -]*?)\s*(?::|\|)\s*"?[^"]*\bmy approv/iu)?.[1];
+    // The policy line may not name anyone while the rules ledger row does: look at every line that states this rule.
+    const approver = [line, ...all.filter(l => l !== line && l.includes(pre.m[1]) && /approv/i.test(l))].map(who).find(Boolean);
+    r.approvalForCustomers = { clause: pre.clause, prefix: pre.m[1], ...(channel ? { channel } : {}), ...(approver ? { approver } : {}) };
   }
 
   return r;
@@ -101,6 +107,18 @@ export function customerApprovalBlock(r: ClientRules, tool: string, ticketAndOrd
   return `${a.clause}: this customer's id starts with ${a.prefix}, so any refund or change needs approval${a.channel ? ` in ${a.channel}` : ""} first. Call teamchat_request_approval${a.channel ? ` (channel ${a.channel})` : ""} and finish with status deferred`;
 }
 
+const person = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+/** An approval for a per-customer rule given by someone other than the person the rule names, or null when it is fine.
+ *  Larkspur run 2: LK-6 (office-) was refunded on Aoife's approval; the rule says Tomás approves office orders. */
+export function wrongApprover(r: ClientRules, ticketAndOrder: unknown, by: string): string | null {
+  const a = r.approvalForCustomers;
+  if (!a?.approver || !by) return null;
+  const esc = a.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`"(?:customer|customer_id|customerId|account|account_id)"\\s*:\\s*"${esc}`, "i").test(JSON.stringify(ticketAndOrder ?? null))) return null;
+  if (person(by) === person(a.approver)) return null;
+  return `${a.clause}: changes for customers whose id starts with ${a.prefix} need ${a.approver}'s approval${a.channel ? ` in ${a.channel}` : ""}, but this approval came from ${by}. It does not count`;
+}
+
 /** The system-prompt lines for the rules this client actually has; empty when it has none of them. */
 export function ruleLines(r: ClientRules): string[] {
   const out: string[] = [];
@@ -114,7 +132,7 @@ export function ruleLines(r: ClientRules): string[] {
   }
   if (r.giftCreditOnly) out.push(`- ${r.giftCreditOnly.clause} gifts: a gift recipient gets store credit only, never a refund. On a gift order the person writing is usually not the buyer; that is expected. Give the recipient store credit (payments_credit) if the other rules allow the return.`);
   if (r.idMatch) out.push(`- ${r.idMatch.clause} identification: a return needs an order number or an email that matches the order. If either is missing, or the requester is not the customer on a non-gift order, ask the customer for it, set the ticket to waiting_on_customer, and take no other action.`);
-  if (r.approvalForCustomers) { const a = r.approvalForCustomers; out.push(`- ${a.clause} approval: for customers whose id starts with ${a.prefix}, any refund, credit or change (skip, pause, swap, cancel, address) waits for approval${a.channel ? ` in ${a.channel}` : ""} first. Request it and defer; the harness blocks the change until it is approved.`); }
+  if (r.approvalForCustomers) { const a = r.approvalForCustomers; out.push(`- ${a.clause} approval: for customers whose id starts with ${a.prefix}, any refund, credit or change (skip, pause, swap, cancel, address) waits for approval${a.approver ? ` from ${a.approver}` : ""}${a.channel ? ` in ${a.channel}` : ""} first. Request it and defer; the harness blocks the change until it is approved.`); }
   if (r.cap) out.push(`- ${r.cap.clause} cap: a refund or credit never exceeds what was paid for the returned items, less anything already refunded on them. This also caps any bonus a change order adds: compute the credit, add the bonus, then cap it.`);
   return out;
 }
