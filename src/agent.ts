@@ -118,10 +118,16 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
   if (o.ticketId && ticketTool && !mutating.has(ticketTool.name)) pre.push({ name: ticketTool.name, args: { [argName(ticketTool, "ticket_id")]: o.ticketId } });
   const orderTool = tools.find(t => ["payments_get", "payments_get_order", "orders_get"].includes(t.name));
   if (o.orderId && orderTool && !mutating.has(orderTool.name)) pre.push({ name: orderTool.name, args: { [argName(orderTool, "order_id")]: o.orderId } });
+  // Larkspur run 2: the model's own payments and duplicate-ticket reads came one after another after these, and with
+  // world calls at ~15 s some deliveries (LK-18) ran out of time before acting. Read them here, at the same time.
+  const payTool = tools.find(t => t.name === "payments_get");
+  if (o.orderId && payTool && payTool !== orderTool && !mutating.has(payTool.name)) pre.push({ name: payTool.name, args: { [argName(payTool, "order_id")]: o.orderId } });
+  const searchTool = tools.find(t => t.name === "helpdesk_search");
+  if (o.ticketId && o.orderId && searchTool && !mutating.has(searchTool.name)) pre.push({ name: searchTool.name, args: { [argName(searchTool, "query")]: o.orderId } });
   let ticketData: unknown, orderData: unknown; // for the identity guard: whatever the ticket and order reads returned
   const seen = (name: string, result: unknown) => {
     if (name === "helpdesk_get_ticket") ticketData = result;
-    else if (["payments_get", "payments_get_order", "orders_get"].includes(name)) orderData = result;
+    else if (name === orderTool?.name) orderData = result; // the payments read is extra context, not the order
   };
   // The reads run at the same time (Larkspur: world calls took ~19 s each against a 60 s deadline); results keep their order.
   const got = await Promise.all(pre.map(p => readWithRetry(w, p.name, p.args).then(r => ({ ok: true as const, r }), () => ({ ok: false as const, r: undefined }))));

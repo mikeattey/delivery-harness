@@ -354,3 +354,14 @@ test("a ticket about an allergic reaction never moves money, whatever the model 
   assert.ok(JSON.stringify(t.llm.requests.at(-1)!.messages).includes("safety incident"));
   t.done();
 });
+
+test("the payments and the other tickets on the order are read up front, at the same time as the ticket and the order", async () => {
+  // Larkspur run 2: the model read these itself, one after another, and LK-18 ran out of time before refunding.
+  const t = await setup([{ message: finalJson("handled", "no action needed") }]);
+  await deliver(t.d(`q-${Date.now()}pf`));
+  const first = JSON.stringify(t.llm.requests[0].messages);
+  assert.ok(first.includes('"name":"payments_get"') && first.includes('"name":"helpdesk_search"'), "both reads reach the model as tool results");
+  const pre = t.world.calls.filter(c => ["helpdesk_get_ticket", "payments_get_order", "payments_get", "helpdesk_search"].includes(c.tool)).map(c => c.tool);
+  assert.deepEqual(new Set(pre), new Set(["helpdesk_get_ticket", "payments_get_order", "payments_get", "helpdesk_search"]));
+  t.done();
+});
