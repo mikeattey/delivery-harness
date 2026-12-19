@@ -365,3 +365,16 @@ test("the payments and the other tickets on the order are read up front, at the 
   assert.deepEqual(new Set(pre), new Set(["helpdesk_get_ticket", "payments_get_order", "payments_get", "helpdesk_search"]));
   t.done();
 });
+
+test("one slow opening read does not use up the deadline: the model still runs with the reads that came back (Larkspur run 3: LK-18, LK-25 'no attempt')", async () => {
+  const t = await setup([{ message: finalJson("handled", "refunded with what was read") }]);
+  t.world.slowSearchMs.v = 30_000;
+  const t0 = Date.now();
+  const r = await deliver(t.d(`q-${Date.now()}slow`), { deadlineMs: Date.now() + 16_000 });
+  t.world.slowSearchMs.v = 0;
+  assert.equal(r.status, "handled", JSON.stringify(r));
+  assert.ok(Date.now() - t0 < 14_000, "answered before the deadline");
+  const first = JSON.stringify(t.llm.requests[0].messages);
+  assert.ok(first.includes('"name":"helpdesk_get_ticket"'), "the reads that came back reach the model");
+  t.done();
+});
