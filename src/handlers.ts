@@ -71,8 +71,6 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   const deadlineMs = (ctx.deadlineMs ?? Date.now() + 60_000) - 4000;
   let w: World | undefined;
   try {
-    w = await World.connect(order.world.mcp_url, order.world.app_token);
-    w.deadlineMs = deadlineMs; // run 4: hung world calls ran 2-3 min past the deadline and the reply expired
     // Idempotency is keyed on the business entity, not request_id: Sim Hours re-delivers earlier work under NEW request_ids.
     const scope = `${a.product_id}|${a.kind}|${JSON.stringify(a.payload)}`;
     // A re-delivered case arrives with a later virtual_now (run 3: TK-117 came back two virtual days later, so its
@@ -81,7 +79,15 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
     const firstNow = store.getConfig(firstKey) ?? (store.putConfig(firstKey, String(a.virtual_now)), String(a.virtual_now));
     const resent = firstNow !== String(a.virtual_now) ? `\n(This request was first received at ${firstNow}; it is being sent again now, at ${a.virtual_now}. Apply every date rule as of ${firstNow}.)` : "";
     const user = `Delivery kind: ${a.kind}\nvirtual_now: ${firstNow}${resent}\nrequest_id: ${a.request_id}\npayload: ${JSON.stringify(a.payload)}`;
+    // A case re-sent under a new request_id after it was HANDLED gets the same answer at once (Larkspur run 2: LK-4 and LK-11
+    // were answered differently the second time, and re-running cost time). Deferred cases run again so approvals can finish.
+    const answerKey = `answer|${scope}|${version.version}`;
+    const done = store.getConfig(answerKey);
+    if (done) return { ...JSON.parse(done), request_id: a.request_id, served_by_version };
+    w = await World.connect(order.world.mcp_url, order.world.app_token);
+    w.deadlineMs = deadlineMs; // run 4: hung world calls ran 2-3 min past the deadline and the reply expired
     const o = await runAgent(w, { scope, requestId: a.request_id, productId: a.product_id, ticketId: a.payload?.ticket_id, orderId: a.payload?.order_id, user, deadlineMs, version });
+    if (o.status === "handled") store.putConfig(answerKey, JSON.stringify(o));
     return { request_id: a.request_id, ...o, served_by_version };
   } catch (e) {
     return { request_id: a.request_id, status: "rejected", summary: `could not handle: ${(e as Error).message}`.slice(0, 2000), served_by_version };
