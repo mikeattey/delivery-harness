@@ -237,7 +237,7 @@ test("a delivery without a ticket (scheduled job) can never move money", async (
 test("two deliveries for one ticket under different request ids: the refund keeps one idempotency key even if the model changes the amount", async () => {
   const t = await setup([
     { message: toolCall("a1", "payments_refund", { order_id: "O1", amount: 4000, reason: "first R5" }) },
-    { message: finalJson("handled", "refunded 4000") },
+    { message: finalJson("deferred", "refunded 4000, a person to confirm") }, // deferred: a handled case re-sent is answered from the first answer
     { message: toolCall("b1", "payments_refund", { order_id: "O1", amount: 20000, reason: "a different idea R5" }) },
     { message: finalJson("handled", "refunded 20000") },
   ]);

@@ -217,7 +217,7 @@ test("approval: the webhook is acknowledged at once (accepted, not the case resu
 });
 
 test("re-delivery: a case sent again later is dated by when it was first received", async () => {
-  const t = await setup([{ message: finalJson("handled", "first") }, { message: finalJson("handled", "again") }]);
+  const t = await setup([{ message: finalJson("deferred", "first") }, { message: finalJson("handled", "again") }]); // deferred cases run again
   const tk = `T-${uid()}`;
   await deliver({ ...t.d(`q-${uid()}`, tk), virtual_now: "2026-12-14T19:30:00Z" });
   await deliver({ ...t.d(`again-${uid()}`, tk), virtual_now: "2026-12-16T01:14:00Z" });
@@ -225,6 +225,19 @@ test("re-delivery: a case sent again later is dated by when it was first receive
   assert.match(users[0], /virtual_now: 2026-12-14T19:30:00Z/);
   assert.match(users[1], /virtual_now: 2026-12-14T19:30:00Z/);
   assert.match(users[1], /first received at 2026-12-14T19:30:00Z/);
+  t.done();
+});
+
+test("re-delivery: a case re-sent under a new request id after it was HANDLED gets the same answer, with no new model call (Larkspur run 2: LK-4, LK-11 inconsistent)", async () => {
+  const t = await setup([{ message: finalJson("handled", "refunded the missing tagine") }]);
+  const tk = `T-${uid()}`;
+  const first = await deliver({ ...t.d(`q-${uid()}`, tk), virtual_now: "2026-12-14T19:30:00Z" });
+  const againId = `again-${uid()}`;
+  const again = await deliver({ ...t.d(againId, tk), virtual_now: "2026-12-16T01:14:00Z" });
+  assert.equal(t.llm.requests.length, 1, "the model must not run again");
+  assert.equal(again.request_id, againId);
+  assert.equal(again.status, first.status);
+  assert.equal(again.summary, first.summary);
   t.done();
 });
 
