@@ -317,3 +317,40 @@ test("the hand-off status comes from the help desk's own schema, not Halden's wi
   assert.doesNotMatch(handoffNote(larkspur), /with_person/);
   assert.match(handoffNote([]), /If the help desk refuses that status, set "pending"/);
 });
+
+test("out of time: the agent stops calling tools and answers; with no usable answer it defers instead of going back empty", async () => {
+  // Larkspur run 1: 20+ deliveries used the whole 60 s on slow lookups and were rejected with no answer at all.
+  process.env.AGENT_WRAP_MS = "1000000000"; // every step after the first is a wrap-up step
+  try {
+    const t = await setup([
+      { message: toolCall("c1", "orders_get", { order_id: "O1" }) },
+      { message: finalJson("deferred", "Could not find the subscription in time; left for a person.") },
+      { message: toolCall("c2", "orders_get", { order_id: "O1" }) },
+      { message: { role: "assistant", content: "still looking" } },
+    ]);
+    const r = await deliver(t.d(`q-${Date.now()}w1`));
+    assert.equal(r.status, "deferred");
+    const wrapReq = t.llm.requests[1];
+    assert.equal(wrapReq.tools, undefined, "the wrap-up call offers no tools");
+    assert.match(JSON.stringify(wrapReq.messages.at(-1)), /TIME IS UP/);
+    assert.ok(JSON.stringify(wrapReq.messages).includes("not enough time left"), "the model's late tool call was not sent to the world");
+    const r2 = await deliver(t.d(`q-${Date.now()}w2`, "T2"));
+    assert.equal(r2.status, "deferred");
+    assert.match(String(r2.summary), /Ran out of time/);
+    t.done();
+  } finally { delete process.env.AGENT_WRAP_MS; }
+});
+
+test("a ticket about an allergic reaction never moves money, whatever the model decides", async () => {
+  // Larkspur run 1: LK-19 (an allergy case) was refunded and closed.
+  const t = await setup([
+    { message: toolCall("c1", "payments_refund", { order_id: "O1", amount: 1250, reason: "R1 within 30 days; R5 label fee deducted" }) },
+    { message: finalJson("deferred", "handed to a person") },
+  ]);
+  t.world.ticketText.v = "My son had an allergic reaction to the satay, there were peanuts in it. Please refund the box.";
+  const r = await deliver(t.d(`q-${Date.now()}al`));
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 0);
+  assert.equal(r.status, "deferred");
+  assert.ok(JSON.stringify(t.llm.requests.at(-1)!.messages).includes("safety incident"));
+  t.done();
+});
