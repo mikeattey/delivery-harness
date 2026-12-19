@@ -57,7 +57,7 @@ flowchart LR
    - **Refusals.** A call the world refused counts as no money moved, and the delivery is not reported as handled if a money action failed.
 6. **Answer:** handled, deferred (waiting for approval) or rejected, with `served_by_version`.
 
-**Models.** The model is any OpenAI-compatible provider, tried in order. Run 3 used Claude Sonnet 5.5 first and NVIDIA Nemotron as fallback; a provider that fails is skipped for a while. Every call is logged with provider, latency and tokens.
+**Models.** The model is any OpenAI-compatible provider, tried in order. Run 3 used Claude Sonnet 5.5 first and NVIDIA Nemotron as fallback; a provider that fails is skipped for a while. Every call is logged with provider, latency and tokens. Larkspur run 1 ran the Anthropic account out of credit mid-run, so `src/llm.ts` now treats a 402 or a "credit balance is too low" answer as out of credit and drops that provider for an hour. A provider can carry prices and a weekly budget (`LLM_n_PRICE_IN`, `LLM_n_PRICE_OUT`, `LLM_n_BUDGET_USD`); each ledger line records an estimated `cost_usd`, and once the week's total reaches the budget the provider is skipped. For Claude through OpenRouter the system prompt is marked cacheable, and temperature is left out because Claude Haiku 5.5 rejects a non-default value.
 
 ## Client rules (`src/clientRules.ts`)
 

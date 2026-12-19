@@ -66,3 +66,42 @@ test("temperature: 0 by default, left out for Anthropic's host or when set to no
   assert.ok(!("temperature" in a.requests[0])); // the request body carries no temperature at all
   a.stop();
 });
+
+test("out of credit (402, or Anthropic's 400 'credit balance is too low') disables the provider; later calls skip it", async () => {
+  // Larkspur run 1: every ticket tried the out-of-credit provider first and lost time to it.
+  const credit = '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}';
+  for (const first of [{ status: 402 }, { status: 400, body: credit }]) {
+    const a = await startFakeLlm([first]), b = await startFakeLlm([ok("b1"), ok("b2")]);
+    use(a.url, b.url);
+    await ask(); await ask();
+    assert.equal(a.requests.length, 1, `status ${first.status}`);
+    a.stop(); b.stop();
+  }
+});
+
+test("a provider with a weekly budget stops being used once its estimated spend reaches it", async () => {
+  const a = await startFakeLlm([ok("a1"), ok("a2"), ok("a3")]), b = await startFakeLlm([ok("b1")]);
+  use(a.url, b.url);
+  process.env.LLM_1_MODEL = `m-budget-${Date.now()}`; // a model name no earlier ledger line has
+  process.env.LLM_1_PRICE_IN = "100000"; process.env.LLM_1_PRICE_OUT = "0"; process.env.LLM_1_BUDGET_USD = "1.5"; // the fake reports 10 input tokens: $1 a call
+  const s = newSession();
+  assert.match(String((await ask(s)).content), /a1/); // $1 spent
+  assert.match(String((await ask(s)).content), /a2/); // $2 spent: over the budget
+  assert.match(String((await ask(s)).content), /b1/); // the next provider takes over
+  assert.equal(a.requests.length, 2);
+  a.stop(); b.stop();
+});
+
+test("Claude through OpenRouter: system prompt marked cacheable, no temperature; other providers unchanged", async () => {
+  const { withCache, temperatureFor, costUsd } = await import("./llm.js");
+  const msgs = [{ role: "system" as const, content: "rules" }, { role: "user" as const, content: "x" }];
+  const sent: any = withCache("https://openrouter.ai/api/v1", "anthropic/claude-haiku-5.5", msgs);
+  assert.deepEqual(sent[0].content, [{ type: "text", text: "rules", cache_control: { type: "ephemeral" } }]);
+  assert.equal(sent[1].content, "x");
+  assert.equal(withCache("https://integrate.api.nvidia.com/v1", "nvidia/x", msgs), msgs);
+  assert.equal(withCache("https://openrouter.ai/api/v1", "deepseek/deepseek-v3.2", msgs), msgs);
+  assert.equal(temperatureFor("https://openrouter.ai/api/v1", undefined, "anthropic/claude-haiku-5.5"), undefined);
+  assert.equal(temperatureFor("https://integrate.api.nvidia.com/v1", undefined, "nvidia/nemotron"), 0);
+  // cached input costs a tenth: 1M prompt tokens of which 800k cached at $0.10/M in, 0 out = $0.028
+  assert.equal(Number(costUsd({ prompt_tokens: 1e6, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 8e5 } }, { in: 0.1, out: 0.5 }).toFixed(4)), 0.028);
+});
