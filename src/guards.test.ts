@@ -270,4 +270,18 @@ test("client rules: Larkspur's office- approval is read from the people's words 
   assert.ok(ruleLines(r).some(l => /starts with office-/.test(l)));
   assert.equal(rulesFrom(HALDEN_TEXT_FOR_APPROVAL_TEST).approvalForCustomers, undefined); // Halden has no such rule
 });
+test("client rules: an office- approval counts only from the person the rule names (Larkspur run 2: LK-6 refunded on Aoife's approval, the rule names Tomás)", async () => {
+  const { rulesFrom, wrongApprover } = await import("./clientRules.js");
+  const ledger = `(rules the client's people stated in discovery, each with their own words)\n- D3 [Refund approval] Refunds of €300.00 or more need approval in #accounts before money moves. (aoife: "Refunds of €300.00 or more need my approval in #accounts before money moves.")\n- D4 [Office accounts] Any refund or change on an office order (customer ids starting office-) needs approval in #office-orders first. (tomas: "Office customers (customer ids starting office-) are mine: any refund or change on an office order needs my approval in #office-orders first.")`;
+  const r = rulesFrom("", ledger);
+  assert.equal(r.approvalForCustomers?.approver, "tomas");
+  const office = [{ ticket: { customer: "office-12" } }, { order_id: "LKO-5", customer: "office-12" }];
+  const home = [{ ticket: { customer: "cust-LK5" } }, { order_id: "LKO-1", customer: "cust-LK5" }];
+  assert.match(wrongApprover(r, office, "aoife") ?? "", /need tomas's approval in office-orders, but this approval came from aoife/);
+  assert.equal(wrongApprover(r, office, "Tomás"), null, "accents and case do not matter");
+  assert.equal(wrongApprover(r, office, "tomas"), null);
+  assert.equal(wrongApprover(r, home, "aoife"), null, "the rule is only about office- customers");
+  // No named approver: nothing to check (the old behaviour).
+  assert.equal(wrongApprover(rulesFrom("", "Office customers (customer ids starting office-) need approval in #office-orders first."), office, "aoife"), null);
+});
 const HALDEN_TEXT_FOR_APPROVAL_TEST = "R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.";
