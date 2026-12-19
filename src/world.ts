@@ -62,6 +62,7 @@ export class World {
       }
     }
     const w = new World(client);
+    w.toolList = tools; // tools/list once per connection, not again for every delivery step
     const dir = logDir();
     mkdirSync(dir, { recursive: true });
     appendFileSync(`${dir}/world-tools.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
@@ -85,7 +86,8 @@ export class World {
   }
 
   /** Tools this token may call, with JSON schemas (the app token sees the live services). */
-  async tools() { return (await this.retrying("tools/list", () => this.client.listTools())).tools; }
+  async tools() { return this.toolList ?? (this.toolList = (await this.retrying("tools/list", () => this.client.listTools())).tools); }
+  private toolList?: any[];
 
   /** Retries a call the server never took (busy, 502-504, no connection). A dropped answer is retried only for reads:
    *  a write may have happened, and writes already carry idempotency keys but replies and notes do not. */

@@ -177,7 +177,10 @@ test("prefetch: the harness reads the policy and the ticket; the ticket reaches 
   const req = t.llm.requests[0].messages;
   assert.match(String(req[0].content), /R1: refunds within 30 days/);            // policy pages are in the system prompt
   assert.match(String(req[0].content), /without a leading #/);                    // platform notes from the Sim Hours guide
-  assert.match(String(req[0].content), /top-level text field/);
+  assert.match(String(req[0].content), /Read the whole ticket result/);
+  const fixed = String(req[0].content).split("\n\nRules found in this client's policy")[0].split("\n\nWhat the client's people told us")[0];
+  assert.ok(!/refund-approvals|top-level text field/.test(fixed), "no Halden-only hints in the harness's own instructions");
+  assert.match(String(req[0].content), /Handing to a person/);
   assert.equal(req[2].role, "assistant");
   assert.equal(req[2].tool_calls[0].function.name, "helpdesk_get_ticket");
   assert.equal(req[2].tool_calls[0].extra_content.google.thought_signature, "skip_thought_signature_validator");
@@ -304,4 +307,13 @@ test("two tickets about the same order run one after the other, and the second c
   // the second ticket's model was told why: the refund was already made for the first ticket
   assert.ok(JSON.stringify(t.llm.requests.at(-1)!.messages).includes("already made for ticket T1"));
   t.done();
+});
+
+test("the hand-off status comes from the help desk's own schema, not Halden's with_person", async () => {
+  const { handoffNote } = await import("./agent.js");
+  const larkspur = [{ name: "helpdesk_set_status", inputSchema: { properties: { status: { enum: ["open", "pending", "solved"] } } } }];
+  assert.match(handoffNote(larkspur), /only these ticket statuses: open, pending, solved/);
+  assert.match(handoffNote(larkspur), /set "pending"/);
+  assert.doesNotMatch(handoffNote(larkspur), /with_person/);
+  assert.match(handoffNote([]), /If the help desk refuses that status, set "pending"/);
 });
