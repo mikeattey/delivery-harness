@@ -84,3 +84,51 @@ test("unreachable world marks the order failed, does not throw", async () => {
   await runOrder(o);
   assert.equal(store.getOrder(id)!.state, "failed");
 });
+
+test("a busy world door (503 'server is busy') is retried: the change order still goes live", async () => {
+  const { BUSY_DELAYS } = await import("./world.js");
+  BUSY_DELAYS.splice(0, BUSY_DELAYS.length, 5, 5, 5, 5);
+  const w = await startFakeWorld(); stoppers.push(w.stop);
+  const pid = `busy-${Date.now()}`, id = `${pid}-c1`;
+  const o = { ...mk(w.url, "change", id), product_id: pid };
+  submitOrder({ ...o, world: { ...o.world, mcp_url: "check-mcp_url" } });
+  w.doorBusy.n = 3; // the connect, its first retry and the next all get "busy"
+  await runOrder(o);
+  assert.equal(store.getOrder(id)!.state, "live");
+  assert.equal(store.liveVersion(pid).version, "1.1.0");
+  assert.ok(w.calls.some(c => c.tool === "report_change_live"));
+});
+
+test("busy or unreachable is retried for any call; a lost answer only for reads", async () => {
+  const { transient, isRead } = await import("./world.js");
+  const busy = new Error('Streamable HTTP error: Error POSTing to endpoint: {"error": {"code": "service_unavailable", "message": "server is busy; retry shortly"}}');
+  assert.equal(transient(busy, false), true);
+  assert.equal(transient(new Error("MCP error 0: "), false), false); // a write may have run: do not repeat it
+  assert.equal(transient(new Error("MCP error 0: "), true), true);
+  assert.equal(transient(new Error("payments_refund failed: exceeds_remaining"), true), false);
+  assert.ok(isRead("helpdesk_get_ticket") && isRead("payments_find_order") && isRead("helpdesk_customer_returns") && isRead("view"));
+  assert.ok(!isRead("payments_refund") && !isRead("helpdesk_reply") && !isRead("helpdesk_set_status") && !isRead("report_change_live"));
+});
+
+test("a resent order whose first try failed runs again; a live one is still a repeat", () => {
+  const id = `failed-${Date.now()}`;
+  const o = mk("check-mcp_url", "change", id);
+  submitOrder(o); store.setOrderState(id, "failed");
+  assert.equal(submitOrder(o).accepted, true);
+  assert.equal(store.getOrder(id)!.state, "queued");
+  store.setOrderState(id, "live");
+  submitOrder(o);
+  assert.equal(store.getOrder(id)!.state, "live");
+});
+
+test("a world call never waits past the delivery's deadline", async () => {
+  const { World } = await import("./world.js");
+  const w = await startFakeWorld(); stoppers.push(w.stop);
+  const world = await World.connect(w.url, "a");
+  world.deadlineMs = Date.now() + 4000;
+  w.hangMs.v = 10_000;
+  const t0 = Date.now();
+  await assert.rejects(world.callRaw("helpdesk_get_ticket", { ticket_id: "T1" }));
+  assert.ok(Date.now() - t0 < 4000, `gave up after ${Date.now() - t0} ms`);
+  w.hangMs.v = 0; await world.close();
+});

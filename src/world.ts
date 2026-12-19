@@ -15,6 +15,18 @@ export function isWorldUrl(u: unknown): u is string {
   return process.env.ALLOW_LOCAL_WORLD === "1" && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u);
 }
 
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Back-off between tries when the world is busy (about 13 s in all, well inside a delivery's deadline). */
+export const BUSY_DELAYS = (process.env.WORLD_BUSY_DELAYS_MS ?? "1000,2000,4000,6000").split(",").map(Number).filter(n => n >= 0);
+/** Read-only tools: safe to repeat even if the first answer was lost on the way back. */
+export const isRead = (name: string) => /^(tools\/list|view|world_brief)$|(^|_)(get|find|list|search|lookup|read|customer_returns|policy|page)/.test(name);
+/** An error from the door or the network, not from the tool. `dropped` also allows errors where the request may have run. */
+export function transient(e: unknown, dropped: boolean): boolean {
+  const m = `${(e as Error)?.message ?? e} ${(e as any)?.cause?.code ?? ""}`;
+  if (/server is busy|service_unavailable|\b50[234]\b|Bad Gateway|Gateway Time-?out|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|UND_ERR_CONNECT/i.test(m)) return true;
+  return dropped && /MCP error 0\b|ECONNRESET|socket hang up|fetch failed|terminated|other side closed/i.test(m);
+}
+
 const ALIASES: Record<string, string[]> = {
   view: ["view", "world_brief"],
   ask_person: ["ask_person", "world_ask"],
@@ -24,15 +36,32 @@ const ALIASES: Record<string, string[]> = {
 
 export class World {
   private names = new Map<string, string>();
+  /** When set (a delivery's deadline), no call waits past it and no retry starts after it. */
+  deadlineMs?: number;
+  private timeout(def: number) {
+    if (!this.deadlineMs) return def;
+    return Math.max(1000, Math.min(def, this.deadlineMs - Date.now() - 2000));
+  }
   private constructor(private client: Client) {}
 
   static async connect(mcpUrl: string, token: string): Promise<World> {
-    const client = new Client({ name: "delivery-harness", version: "0.1.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    }));
+    // Sim Hours under load answers "server is busy; retry shortly" (503) at the door: back off and try a fresh client.
+    let client!: Client, tools!: any[];
+    for (let i = 0; ; i++) {
+      client = new Client({ name: "delivery-harness", version: "0.1.0" });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), {
+          requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        }));
+        ({ tools } = await client.listTools());
+        break;
+      } catch (e) {
+        await client.close().catch(() => {});
+        if (i >= BUSY_DELAYS.length || !transient(e, true)) throw e;
+        await sleep(BUSY_DELAYS[i]);
+      }
+    }
     const w = new World(client);
-    const { tools } = await client.listTools();
     const dir = logDir();
     mkdirSync(dir, { recursive: true });
     appendFileSync(`${dir}/world-tools.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
@@ -48,7 +77,7 @@ export class World {
     if (!name) throw new Error(`world has no tool for ${logical}`);
     // ask_person can take a while: the world answers each person one question at a time (run 3: 22 of 30
     // questions sent 12 at once died at the SDK's 60 s default).
-    const r: any = await this.client.callTool({ name, arguments: args }, undefined, { timeout: Number(process.env.WORLD_CALL_TIMEOUT_MS ?? 120_000) });
+    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeout(Number(process.env.WORLD_CALL_TIMEOUT_MS ?? 120_000)) }));
     const text = r.content?.find((c: any) => c.type === "text")?.text;
     const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
     if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);
@@ -56,10 +85,23 @@ export class World {
   }
 
   /** Tools this token may call, with JSON schemas (the app token sees the live services). */
-  async tools() { return (await this.client.listTools()).tools; }
+  async tools() { return (await this.retrying("tools/list", () => this.client.listTools())).tools; }
+
+  /** Retries a call the server never took (busy, 502-504, no connection). A dropped answer is retried only for reads:
+   *  a write may have happened, and writes already carry idempotency keys but replies and notes do not. */
+  private async retrying<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    for (let i = 0; ; i++) {
+      try { return await fn(); }
+      catch (e) {
+        if (i >= BUSY_DELAYS.length || !transient(e, isRead(name))) throw e;
+        if (this.deadlineMs && Date.now() + BUSY_DELAYS[i] + 3000 > this.deadlineMs) throw e; // no time left to try again
+        await sleep(BUSY_DELAYS[i]);
+      }
+    }
+  }
   /** Call any tool by its exact name. Throws on isError. */
   async callRaw(name: string, args: Obj): Promise<any> {
-    const r: any = await this.client.callTool({ name, arguments: args });
+    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeout(60_000) }));
     const text = r.content?.find((c: any) => c.type === "text")?.text;
     const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
     if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);

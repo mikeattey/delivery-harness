@@ -5,9 +5,11 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { HALDEN_POLICY } from "./sim/world.js";
 
-export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; args: any }[]; fail503: { n: number }; failRefund: { n: number }; refuseRefund: { n: number }; ticketText: { v: string }; order: { customer: string; gift: boolean; paid: number }; returns: { n: number }; policyText: { v: string }; stop: () => void; server: Server }> {
+export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; args: any }[]; fail503: { n: number }; doorBusy: { n: number }; hangMs: { v: number }; failRefund: { n: number }; refuseRefund: { n: number }; ticketText: { v: string }; order: { customer: string; gift: boolean; paid: number }; returns: { n: number }; policyText: { v: string }; stop: () => void; server: Server }> {
   const calls: { tool: string; args: any }[] = [];
   const fail503 = { n: 0 };
+  const hangMs = { v: 0 }; // every request waits this long before it is answered (a world under load)
+  const doorBusy = { n: 0 }; // the door itself answers 503 "server is busy" (Sim Hours under load)
   const failRefund = { n: 0 };
   const refuseRefund = { n: 0 }; // refused inside an ok envelope, as the real world does (exceeds_remaining)
   const order = { customer: "cust-1", gift: false, paid: 25000 };
@@ -45,6 +47,8 @@ export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; 
   };
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+    if (hangMs.v > 0) await new Promise(r => setTimeout(r, hangMs.v));
+    if (doorBusy.n > 0) { doorBusy.n--; res.writeHead(503, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { code: "service_unavailable", message: "server is busy; retry shortly" } })); }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
     const t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => t.close());
@@ -52,6 +56,6 @@ export function startFakeWorld(): Promise<{ url: string; calls: { tool: string; 
   });
   return new Promise(resolve => server.listen(0, "127.0.0.1", () => {
     const port = (server.address() as any).port;
-    resolve({ url: `http://127.0.0.1:${port}/api/mcp`, calls, fail503, failRefund, refuseRefund, ticketText, order, returns, policyText, server, stop: () => server.close() });
+    resolve({ url: `http://127.0.0.1:${port}/api/mcp`, calls, fail503, doorBusy, hangMs, failRefund, refuseRefund, ticketText, order, returns, policyText, server, stop: () => server.close() });
   }));
 }
