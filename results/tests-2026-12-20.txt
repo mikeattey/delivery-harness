@@ -1,0 +1,161 @@
+
+> delivery-harness@1.0.0 test
+> node --import tsx --test src/*.test.ts
+
+discovery plan failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+discovery rules failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+discovery digest failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+✔ new order: view, ask suggested questions, mark_build_complete with explicit product_id (328.204666ms)
+approval limit extraction failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+approval limit extraction failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+approval limit extraction failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+✔ change order: green version next to blue, checked, switched, then report_change_live; a repeat changes nothing (140.034666ms)
+✔ blue-green: a delivery in flight during the switch finishes on blue; the next one is served by green (668.606958ms)
+order failed f-1797716073149 fetch failed
+✔ unreachable world marks the order failed, does not throw (13027.794459ms)
+approval limit extraction failed: no model provider configured: set LLM_1_* (or LLM_API_KEY and LLM_MODEL) in .env
+✔ a busy world door (503 'server is busy') is retried: the change order still goes live (94.4975ms)
+✔ busy or unreachable is retried for any call; a lost answer only for reads (0.718916ms)
+✔ a resent order whose first try failed runs again; a live one is still a repeat (0.321791ms)
+✔ a world call never waits past the delivery's deadline (2013.43575ms)
+✔ delivery: model reads the ticket, refunds once, harness adds idempotency_key (233.726959ms)
+✔ duplicate request_id (after and while in flight): one model run, one refund (59.946041ms)
+✔ model 429 then success: retries within the deadline (126.837834ms)
+✔ model keeps failing: rejected, nothing moved, rejection not cached (38.898541ms)
+✔ approval flow: request approval, defer, then duplicate approval.decided acts once (83.328584ms)
+✔ change order: before its version is switched live deliveries use v1.0.0 and the old rules; after, the change text reaches the model and the version moves (61.075291ms)
+✔ guard: a refund over the limit (read from the client's own words) is blocked in code; one under it goes through (77.319709ms)
+✔ guard: the limit applies to the running total of a delivery, not just one call (80.508417ms)
+✔ guard: a limit the notes do not back up is discarded (falls back to the policy page's limit), and the extraction is cached (42.765042ms)
+✔ guard: after an approval the approved amount may move; after a rejection nothing may (150.246167ms)
+✔ prefetch: the harness reads the policy and the ticket; the ticket reaches the model as a tool result with the Gemini dummy signature (30.94125ms)
+✔ prefetch: a help-desk outage is retried in code and the model never sees it (788.295083ms)
+✔ prefetch: the policy is cached per product, so a second delivery does not read it again (54.504417ms)
+✔ a failed refund is never reported as handled, even if the model claims success (44.983ms)
+✔ a delivery without a ticket (scheduled job) can never move money (17.826459ms)
+✔ two deliveries for one ticket under different request ids: the refund keeps one idempotency key even if the model changes the amount (63.921167ms)
+✔ a refund above what the customer mentioned is NOT blocked (run 3: TK-119's correct $92 refund was blocked by a $50 the customer mentioned) (31.518583ms)
+✔ the model's own policy_list/policy_read calls are answered from the harness's copy, with no extra world call (30.272583ms)
+✔ deliveries that arrive together read the policy once, not once each (50.40125ms)
+✔ the customer's return history is read in code and handed to the model (34.884375ms)
+✔ two tickets about the same order run one after the other, and the second cannot pay the same refund again (56.969958ms)
+✔ the hand-off status comes from the help desk's own schema, not Halden's with_person (0.477084ms)
+✔ out of time: the agent stops calling tools and answers; with no usable answer it defers instead of going back empty (61.456709ms)
+✔ a ticket about an allergic reaction never moves money, whatever the model decides (33.799041ms)
+✔ the payments and the other tickets on the order are read up front, at the same time as the ticket and the order (26.620792ms)
+✔ one slow opening read does not use up the deadline: the model still runs with the reads that came back (Larkspur run 3: LK-18, LK-25 'no attempt') (6026.233625ms)
+✔ personasOf reads the real view shape (data.personas) and older shapes (0.96175ms)
+✔ parseFollowUps keeps only valid, new questions for known people and caps them (0.308125ms)
+✔ answerText handles the usual wrappers (0.093583ms)
+✔ discovery: suggested questions, the topic checklist, follow-ups, then a checked rules ledger the delivery prompt uses (389.852542ms)
+✔ isFocused: one short question; long or multi-part questions are rejected (they got canned answers in run 3) (0.218917ms)
+✔ isCanned: the same answer from the same person to a different question (0.0925ms)
+✔ verifyRules: a rule is confirmed only when its quote is what someone actually said (0.287625ms)
+✔ askQueue: one question at a time per person, people in parallel, one retry after a failure, stops at the cap (28.524417ms)
+✔ checklist: each area goes to the best-placed person by role, and asked questions are skipped (0.332ms)
+✔ shape: unwrap reads the envelope and bare payloads alike (0.965ms)
+✔ shape: policy ids are found inside the envelope, and in plain lists (0.570625ms)
+✔ shape: identity guard blocks a gift and a different customer, not an ordinary matching order (0.394167ms)
+✔ shape: prior returns from a count or a list, inside the envelope or not (0.142375ms)
+✔ approval: the id is read from the real envelope and the approved refund is paid once (267.43675ms)
+✔ approval: a webhook with an id we never stored is matched by the ticket in its subject (125.461875ms)
+✔ policy: pages are read from the envelope and reach the model's prompt (49.904125ms)
+✔ shape: money guard follows R8 and R9 from the real policy text (0.296208ms)
+✔ identity: a refund is blocked when the order belongs to a different customer and is not a gift (R9: ask, wait) (59.257917ms)
+✔ identity: on a gift order bought by someone else, the recipient's store credit goes through (run 3 blocked TK-107 and TK-126 here) (41.846167ms)
+✔ identity: a refund on a gift order is blocked (29.828916ms)
+✔ identity: an ordinary order (same customer, not a gift) is refunded (39.980625ms)
+✔ R5: an ordinary refund that does not account for the $8 label fee is blocked, then goes through when it does (41.489125ms)
+✔ R5: a defect (our error) is refunded in full without the label fee (71.011792ms)
+✔ R11: three earlier returns is NOT enough; four is (76.72175ms)
+✔ client rules: the Halden text yields R5 $8 (own error R3), R11 >3 in 90 days, R8, R9, R6 (0.281667ms)
+✔ client rules: other wording, amounts and numbering are read as written; a change order can waive the fee (0.532708ms)
+✔ new client: an ordinary refund that never mentions a label fee goes through; no Halden rule reaches the prompt (39.614709ms)
+✔ new client: a refund on a gift order is not blocked when the client has no gift rule (32.924875ms)
+✔ approval: the webhook is acknowledged at once (accepted, not the case result) and a failed continuation can be retried by a repeat of the event (92.514667ms)
+✔ re-delivery: a case sent again later is dated by when it was first received (50.344166ms)
+✔ re-delivery: a case re-sent under a new request id after it was HANDLED gets the same answer, with no new model call (Larkspur run 2: LK-4, LK-11 inconsistent) (27.742208ms)
+✔ a money call the world refuses is not counted as spent, and the corrected retry gets a new key (rehearsal 17 Dec: T10) (44.32225ms)
+✔ R9 and R8 notes are added next to the order when the requester is not the buyer (52.62775ms)
+✔ client rules: the policy page's approval limit is read in code (R10 $250), and other wordings (0.205709ms)
+✔ client rules: Larkspur's office- approval is read from the people's words and blocks money and changes until approved (1.326166ms)
+✔ client rules: an office- approval counts only from the person the rule names (Larkspur run 2: LK-6 refunded on Aoife's approval, the rule names Tomás) (3.125417ms)
+✔ describe (0.570209ms)
+✔ submit_order idempotent (25.484333ms)
+✔ deliver idempotent on request_id (0.528417ms)
+✔ deliver rejects missing fields (0.088458ms)
+✔ a new run reusing an order id is not a repeat; the same run repeating is (0.693667ms)
+✔ a new run forgets the last run's first-seen times and paid notes for that product (0.230959ms)
+✔ an approval id left over from another product is replaced; the same id for the same ticket keeps its state (0.257292ms)
+✔ validateCase: a good case passes; broken or self-contradicting cases are named, not fixed (9.701541ms)
+✔ judge: outcome from world state; money the policy forbids is critical (0.385125ms)
+✔ gateOk: needs the pass rate and no critical failure (0.163083ms)
+✔ runCases: each case runs through the real deliver path in its own sim shop and is judged from world state (575.075291ms)
+✔ jsonObjects: several objects in a row, braces inside strings, prose and broken objects around them (0.619ms)
+✔ normalizeCase: fields nested inside ticket are lifted out unchanged; nothing else is touched (0.294041ms)
+✔ verifyLimit: accepts a verbatim quote that contains the number (73.375166ms)
+✔ verifyLimit: rejects an invented quote, a missing number, junk and non-positive values (0.159209ms)
+✔ moneyAmount reads the usual argument names and ignores the rest (0.246333ms)
+✔ parseProviders: numbered config, legacy fallback (1.197375ms)
+✔ 429 on the first provider fails over to the second, which then stays pinned (96.188875ms)
+✔ 401 disables a provider; a later call does not touch it (28.410292ms)
+✔ 400 skips the provider for this call only (8.813666ms)
+✔ every provider cooling down: waits for the soonest, then succeeds (1011.203333ms)
+✔ all providers fail and no time to wait: throws a readable error (6.210959ms)
+✔ temperature: 0 by default, left out for Anthropic's host or when set to none (2.820166ms)
+✔ out of credit (402, or Anthropic's 400 'credit balance is too low') disables the provider; later calls skip it (22.386542ms)
+p1: estimated spend $2.00 reached its budget $1.5; using the next provider from now on
+✔ a provider with a weekly budget stops being used once its estimated spend reaches it (6.783667ms)
+✔ Claude through OpenRouter: system prompt marked cacheable, no temperature; other providers unchanged (0.705541ms)
+✔ argName: uses the preferred name when the schema has it, else the single required argument (0.564041ms)
+✔ policyIds: handles arrays, objects holding arrays, strings and objects (0.976375ms)
+✔ healthy provider: all three steps pass (67.887667ms)
+✔ provider that answers in prose instead of calling the tool fails step B and skips C (12.75225ms)
+✔ bad key (401) fails step A and never prints the key (5.225458ms)
+✔ round-trip rejected by the provider (e.g. 400 on tool history) is reported as a step C failure (13.569583ms)
+✔ redact removes tokens and secrets but keeps ordinary fields (0.827041ms)
+✔ replyRecord measures pickup lag, handling time and deadline margin (1.447875ms)
+✔ relay long poll gets more time than its wait; other calls the default (0.232917ms)
+21:34:32 relay connected
+health describe msg_sim_1 -> accepted
+call submit_order msg_sim_2 -> accepted
+call submit_order msg_sim_3 -> accepted
+call deliver msg_sim_4 -> accepted
+call deliver msg_sim_5 -> accepted
+call submit_order msg_sim_6 -> accepted
+call order_status msg_sim_7 -> accepted
+call order_status msg_sim_8 -> accepted
+call order_status msg_sim_9 -> accepted
+call order_status msg_sim_10 -> accepted
+call deliver msg_sim_13 -> accepted
+call deliver msg_sim_12 -> accepted
+call deliver msg_sim_11 -> accepted
+call deliver msg_sim_14 -> accepted
+call deliver msg_sim_15 -> accepted
+webhook approval.decided msg_sim_16 -> accepted
+webhook approval.decided msg_sim_17 -> accepted
+call submit_order msg_sim_18 -> accepted
+call deliver msg_sim_19 -> accepted
+call deliver msg_sim_20 -> accepted
+call order_status msg_sim_21 -> accepted
+call deliver msg_sim_22 -> accepted
+call deliver msg_sim_23 -> accepted
+call deliver msg_sim_25 -> accepted
+call deliver msg_sim_24 -> accepted
+call deliver msg_sim_28 -> accepted
+call deliver msg_sim_26 -> accepted
+call deliver msg_sim_27 -> accepted
+call deliver msg_sim_29 -> accepted
+call submit_order msg_sim_30 -> accepted
+call deliver msg_sim_31 -> accepted
+call deliver msg_sim_32 -> accepted
+✔ simulated factory flow: every check passes (9923.834125ms)
+ℹ tests 106
+ℹ suites 0
+ℹ pass 106
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 41201.815166
+exit 0
