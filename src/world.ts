@@ -36,6 +36,12 @@ const ALIASES: Record<string, string[]> = {
 
 export class World {
   private names = new Map<string, string>();
+  /** When set (a delivery's deadline), no call waits past it and no retry starts after it. */
+  deadlineMs?: number;
+  private timeout(def: number) {
+    if (!this.deadlineMs) return def;
+    return Math.max(1000, Math.min(def, this.deadlineMs - Date.now() - 2000));
+  }
   private constructor(private client: Client) {}
 
   static async connect(mcpUrl: string, token: string): Promise<World> {
@@ -71,7 +77,7 @@ export class World {
     if (!name) throw new Error(`world has no tool for ${logical}`);
     // ask_person can take a while: the world answers each person one question at a time (run 3: 22 of 30
     // questions sent 12 at once died at the SDK's 60 s default).
-    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }, undefined, { timeout: Number(process.env.WORLD_CALL_TIMEOUT_MS ?? 120_000) }));
+    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeout(Number(process.env.WORLD_CALL_TIMEOUT_MS ?? 120_000)) }));
     const text = r.content?.find((c: any) => c.type === "text")?.text;
     const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
     if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);
@@ -88,13 +94,14 @@ export class World {
       try { return await fn(); }
       catch (e) {
         if (i >= BUSY_DELAYS.length || !transient(e, isRead(name))) throw e;
+        if (this.deadlineMs && Date.now() + BUSY_DELAYS[i] + 3000 > this.deadlineMs) throw e; // no time left to try again
         await sleep(BUSY_DELAYS[i]);
       }
     }
   }
   /** Call any tool by its exact name. Throws on isError. */
   async callRaw(name: string, args: Obj): Promise<any> {
-    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }));
+    const r: any = await this.retrying(name, () => this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeout(60_000) }));
     const text = r.content?.find((c: any) => c.type === "text")?.text;
     const out = r.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return text; } })();
     if (r.isError) throw new Error(`${name} failed: ${typeof out === "string" ? out : JSON.stringify(out)}`);

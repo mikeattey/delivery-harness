@@ -120,3 +120,15 @@ test("a resent order whose first try failed runs again; a live one is still a re
   submitOrder(o);
   assert.equal(store.getOrder(id)!.state, "live");
 });
+
+test("a world call never waits past the delivery's deadline", async () => {
+  const { World } = await import("./world.js");
+  const w = await startFakeWorld(); stoppers.push(w.stop);
+  const world = await World.connect(w.url, "a");
+  world.deadlineMs = Date.now() + 4000;
+  w.hangMs.v = 10_000;
+  const t0 = Date.now();
+  await assert.rejects(world.callRaw("helpdesk_get_ticket", { ticket_id: "T1" }));
+  assert.ok(Date.now() - t0 < 4000, `gave up after ${Date.now() - t0} ms`);
+  w.hangMs.v = 0; await world.close();
+});

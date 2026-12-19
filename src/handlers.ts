@@ -72,6 +72,7 @@ async function doDeliver(a: Obj, ctx: Ctx): Promise<Obj> {
   let w: World | undefined;
   try {
     w = await World.connect(order.world.mcp_url, order.world.app_token);
+    w.deadlineMs = deadlineMs; // run 4: hung world calls ran 2-3 min past the deadline and the reply expired
     // Idempotency is keyed on the business entity, not request_id: Sim Hours re-delivers earlier work under NEW request_ids.
     const scope = `${a.product_id}|${a.kind}|${JSON.stringify(a.payload)}`;
     // A re-delivered case arrives with a later virtual_now (run 3: TK-117 came back two virtual days later, so its
