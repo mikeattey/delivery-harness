@@ -35,6 +35,9 @@ export const store = {
     db.prepare("DELETE FROM deliveries WHERE product_id=?").run(productId);
     db.prepare("DELETE FROM approvals WHERE product_id=?").run(productId);
     db.prepare("DELETE FROM versions WHERE product_id=?").run(productId); // a new run starts on 1.0.0, not the last run's change
+    // Per-product notes kept in config: when each request was first seen, and which ticket already paid what. A new run
+    // reuses order and ticket ids, so the last run's notes would date its tickets wrongly and block its refunds.
+    for (const prefix of ["firstseen", "paid"]) db.prepare("DELETE FROM config WHERE key LIKE ?").run(`${prefix}|${productId}|%`);
   },
   deleteOrder: (id: string) => db.prepare("DELETE FROM orders WHERE order_id=?").run(id),
   getDelivery: (id: string) =>

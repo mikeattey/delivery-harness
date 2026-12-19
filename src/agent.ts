@@ -175,6 +175,13 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
           if (fee) throw new Error(`BLOCKED by the harness: ${fee}. Do not retry unchanged.`);
         }
         const amt = MONEY.test(name) ? moneyAmount(args) : 0;
+        // The same money on the same order already moved for ANOTHER ticket (a duplicate complaint): do not pay it again.
+        const orderOf = String(args.order_id ?? args.orderId ?? args.order ?? "");
+        const paidKey = amt > 0 && orderOf ? `paid|${o.productId}|${name}|${orderOf}|${amt}` : "";
+        const paidBy = paidKey ? store.getConfig(paidKey) : undefined;
+        if (paidBy && paidBy !== (o.ticketId ?? "")) {
+          throw new Error(`BLOCKED by the harness: ${name} of ${amt} on ${orderOf} was already made for ticket ${paidBy}. This looks like a duplicate complaint: merge this ticket into ${paidBy} if a merge tool exists, reply that it is already sorted, and move no money.`);
+        }
         if (MONEY.test(name) && name !== "payments_label" && amt === 0) console.warn(`approval guard: ${name} carries no recognisable amount, so the limit cannot be enforced on it. args=${JSON.stringify(Object.keys(args))}`);
         if (amt > 0 && spent + amt > allowance) {
           throw new Error(`BLOCKED by the harness: moving ${amt} (total ${spent + amt} this delivery) is above the approval limit${o.decision === "rejected" ? " (approval was rejected: no money may move)" : ` of ${allowance}`}. Do not retry. Request approval with teamchat_request_approval and finish with status "deferred".`);
@@ -199,6 +206,7 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
           continue;
         }
         if (mutating.has(name)) acted = true;
+        if (paidKey) store.putConfig(paidKey, o.ticketId ?? "");
         spent += amt;
         if (name === "teamchat_request_approval") {
           const id = unwrap(out)?.approval_id ?? deepFind(out, /^approval_id$/i) ?? unwrap(out)?.id;

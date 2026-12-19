@@ -99,7 +99,9 @@ export async function deliver(a: Obj, ctx: Ctx = {}): Promise<Obj> {
   if (prior) return JSON.parse(prior.result); // same request_id: the first result, no new action
   let p = inflight.get(a.request_id);
   if (!p) { // a retry that arrives while the first run is still going joins it
-    const lockKey = `${a.product_id}|${a.payload?.ticket_id ?? a.payload?.order_id ?? a.request_id}`;
+    // Locked per ORDER first: two tickets about the same box (Larkspur run 1: LK-15 and LK-16) must run one after the other,
+    // so the second sees the first's refund instead of paying again.
+    const lockKey = `${a.product_id}|${a.payload?.order_id ?? a.payload?.ticket_id ?? a.request_id}`;
     p = withLock(lockKey, () => doDeliver(a, ctx)).then(r => {
       // A rejection is not cached, so the one allowed retry can try again; actions are already
       // protected by deterministic idempotency keys.
