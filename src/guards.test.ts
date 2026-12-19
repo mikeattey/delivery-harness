@@ -252,3 +252,22 @@ test("client rules: the policy page's approval limit is read in code (R10 $250),
   assert.equal(rulesFrom("7. Refunds over $1,200.50 need a manager to approve.").approvalLimit?.cents, 120050);
   assert.equal(rulesFrom("Refunds within 30 days.").approvalLimit, undefined);
 });
+
+test("client rules: Larkspur's office- approval is read from the people's words and blocks money and changes until approved", async () => {
+  const { rulesFrom, customerApprovalBlock, ruleLines } = await import("./clientRules.js");
+  const notes = "tomas: Office customers (customer ids starting office-) are mine: any refund or change on an office order needs my approval in #office-orders first.";
+  const r = rulesFrom("", notes);
+  assert.equal(r.approvalForCustomers?.prefix, "office-");
+  assert.equal(r.approvalForCustomers?.channel, "office-orders");
+  const office = [{ ticket: { customer: "office-12" } }, { order_id: "LKO-5", customer: "office-12" }];
+  const home = [{ ticket: { customer: "cust-LK5" } }, { order_id: "LKO-1", customer: "cust-LK5" }];
+  for (const tool of ["payments_refund", "payments_issue_credit", "subscription_skip", "subscription_pause", "orders_update_address"]) {
+    assert.match(customerApprovalBlock(r, tool, office, false) ?? "", /needs approval in office-orders/, tool);
+    assert.equal(customerApprovalBlock(r, tool, office, true), null, `${tool} after approval`);
+    assert.equal(customerApprovalBlock(r, tool, home, false), null, `${tool} for a home customer`);
+  }
+  for (const tool of ["teamchat_request_approval", "helpdesk_reply", "helpdesk_set_status", "orders_get_subscription"]) assert.equal(customerApprovalBlock(r, tool, office, false), null, tool);
+  assert.ok(ruleLines(r).some(l => /starts with office-/.test(l)));
+  assert.equal(rulesFrom(HALDEN_TEXT_FOR_APPROVAL_TEST).approvalForCustomers, undefined); // Halden has no such rule
+});
+const HALDEN_TEXT_FOR_APPROVAL_TEST = "R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.";

@@ -177,7 +177,10 @@ test("prefetch: the harness reads the policy and the ticket; the ticket reaches 
   const req = t.llm.requests[0].messages;
   assert.match(String(req[0].content), /R1: refunds within 30 days/);            // policy pages are in the system prompt
   assert.match(String(req[0].content), /without a leading #/);                    // platform notes from the Sim Hours guide
-  assert.match(String(req[0].content), /top-level text field/);
+  assert.match(String(req[0].content), /Read the whole ticket result/);
+  const fixed = String(req[0].content).split("\n\nRules found in this client's policy")[0].split("\n\nWhat the client's people told us")[0];
+  assert.ok(!/refund-approvals|top-level text field/.test(fixed), "no Halden-only hints in the harness's own instructions");
+  assert.match(String(req[0].content), /Handing to a person/);
   assert.equal(req[2].role, "assistant");
   assert.equal(req[2].tool_calls[0].function.name, "helpdesk_get_ticket");
   assert.equal(req[2].tool_calls[0].extra_content.google.thought_signature, "skip_thought_signature_validator");
@@ -289,4 +292,28 @@ test("the customer's return history is read in code and handed to the model", as
   assert.deepEqual(call?.args, { customer: "cust-1", days: 90 });
   assert.ok(t.llm.requests[0].messages.some((m: any) => m.role === "tool" && m.tool_call_id === "pre-returns"));
   t.done();
+});
+
+test("two tickets about the same order run one after the other, and the second cannot pay the same refund again", async () => {
+  // Larkspur run 1: LK-15 and LK-16 were the same complaint about box LKO-15; both refunded $12.50.
+  const dupScript = (ticket: string) => [
+    { message: toolCall(`${ticket}a`, "payments_refund", { order_id: "O1", amount: 1250, reason: "R1 within 30 days; R5 label fee deducted" }) },
+    { message: finalJson("handled", `refunded for ${ticket}`) },
+  ];
+  const t = await setup([...dupScript("T1"), ...dupScript("T2")]);
+  const [a, b] = await Promise.all([deliver(t.d(`q-${Date.now()}d1`, "T1")), deliver(t.d(`q-${Date.now()}d2`, "T2"))]);
+  assert.equal(a.status, "handled"); assert.equal(b.status, "handled");
+  assert.equal(t.world.calls.filter(c => c.tool === "payments_refund").length, 1, "only the first ticket's refund reached the world");
+  // the second ticket's model was told why: the refund was already made for the first ticket
+  assert.ok(JSON.stringify(t.llm.requests.at(-1)!.messages).includes("already made for ticket T1"));
+  t.done();
+});
+
+test("the hand-off status comes from the help desk's own schema, not Halden's with_person", async () => {
+  const { handoffNote } = await import("./agent.js");
+  const larkspur = [{ name: "helpdesk_set_status", inputSchema: { properties: { status: { enum: ["open", "pending", "solved"] } } } }];
+  assert.match(handoffNote(larkspur), /only these ticket statuses: open, pending, solved/);
+  assert.match(handoffNote(larkspur), /set "pending"/);
+  assert.doesNotMatch(handoffNote(larkspur), /with_person/);
+  assert.match(handoffNote([]), /If the help desk refuses that status, set "pending"/);
 });

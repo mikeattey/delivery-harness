@@ -32,3 +32,14 @@ test("a new run reusing an order id is not a repeat; the same run repeating is",
   assert.equal(store.getOrder(id)?.run_id, "runB");      // replaced by the new run's order
   assert.equal(store.getDelivery(`d-${id}`), undefined); // the old run's cached results are gone
 });
+
+test("a new run forgets the last run's first-seen times and paid notes for that product", () => {
+  const id = `notes-${Date.now()}`;
+  store.putConfig(`firstseen|${id}|ticket.created|{"ticket_id":"T1"}`, "2026-03-09T07:00:00Z");
+  store.putConfig(`paid|${id}|payments_refund|O1|1250`, "T1");
+  store.putConfig(`paid|other-${id}|payments_refund|O1|1250`, "T1");
+  store.resetProduct(id);
+  assert.equal(store.getConfig(`firstseen|${id}|ticket.created|{"ticket_id":"T1"}`), undefined);
+  assert.equal(store.getConfig(`paid|${id}|payments_refund|O1|1250`), undefined);
+  assert.equal(store.getConfig(`paid|other-${id}|payments_refund|O1|1250`), "T1"); // another product keeps its notes
+});
