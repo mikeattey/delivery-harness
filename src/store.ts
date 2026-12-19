@@ -86,7 +86,12 @@ export const store = {
   getConfig: (key: string) => (db.prepare("SELECT value FROM config WHERE key=?").get(key) as { value: string } | undefined)?.value,
   putConfig: (key: string, value: string) => db.prepare("INSERT OR REPLACE INTO config VALUES (?,?,?)").run(key, value, now()),
   putApproval: (id: string, requestId: string, productId: string, ticketId: string) =>
-    db.prepare("INSERT OR IGNORE INTO approvals VALUES (?,?,?,?,?,?)").run(id, requestId, productId, ticketId, "waiting", now()),
+    // Approval ids restart every run (ap_1, ap_2, ...). An id left over from another product or ticket (an older run) is
+    // replaced; the same id for the same ticket is a replay and keeps its state (Larkspur runs 1 and 2: LK-5's ap_1 collided
+    // with Halden's ap_1, so its approval was ignored).
+    db.prepare(`INSERT INTO approvals VALUES (?,?,?,?,?,?) ON CONFLICT(approval_id) DO UPDATE SET request_id=excluded.request_id,
+      product_id=excluded.product_id, ticket_id=excluded.ticket_id, state=excluded.state, created_at=excluded.created_at
+      WHERE approvals.product_id IS NOT excluded.product_id OR approvals.ticket_id IS NOT excluded.ticket_id`).run(id, requestId, productId, ticketId, "waiting", now()),
   getApproval: (id: string) =>
     db.prepare("SELECT * FROM approvals WHERE approval_id=?").get(id) as Record<string, string> | undefined,
   /** True only for the first caller: a duplicate approval.decided event gets false. */
