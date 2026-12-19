@@ -71,7 +71,7 @@ const summary = {
     const never = [...byTicket].filter(([, o]) => o.every(x => x === "rejected")).map(([t]) => t).sort();
     return { replies: replies.length, by_tool: count(replies.map(r => String(r.tool))), deliver_outcomes: count(del.map(r => String(r.outcome))),
       reply_not_accepted: count(replies.filter(r => r.reply_result !== "accepted").map(r => String(r.reply_result))),
-      rejected_because: count(del.filter(r => r.outcome === "rejected").map(r => /server is busy/.test(r.summary) ? "world busy (503)" : /-32001/.test(r.summary) ? "world call timed out" : /MCP error 0/.test(r.summary) ? "world connection dropped (MCP error 0)" : /deadline reached/.test(r.summary) ? "deadline passed waiting on the world" : "other")),
+      rejected_because: count(del.filter(r => r.outcome === "rejected").map(r => /server is busy/.test(r.summary) ? "world busy (503)" : /-32001/.test(r.summary) ? "world call timed out" : /MCP error 0/.test(r.summary) ? "world connection dropped (MCP error 0)" : /deadline reached before a model answered/.test(r.summary) ? "deadline passed before a model answered" : /all providers busy or disabled/.test(r.summary) ? "no model available" : /deadline reached/.test(r.summary) ? "deadline passed waiting on the world" : "other")),
       tickets_decided: decided, tickets_never_decided: never };
   })(),
   orders: orders.map(o => ({ order_id: o.order_id, kind: o.kind, state: o.state })),

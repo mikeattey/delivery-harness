@@ -24,6 +24,12 @@ type Obj = Record<string, any>;
 export type Outcome = { status: "handled" | "deferred" | "rejected"; summary: string };
 
 const MAX_STEPS = 14;
+/** With less than this left before the deadline, the agent stops calling tools and gives its final answer
+ *  (Larkspur run 1: 20+ deliveries spent the whole 60 s on lookups and went back with no answer at all). */
+const wrapMs = () => Number(process.env.AGENT_WRAP_MS ?? 12000);
+const WRAP_NOTE = "TIME IS UP for this delivery. Do not call any more tools. Give your final JSON answer now. Say only what the tool results show was done. If the customer's request is not finished, use status \"deferred\" and say what is left for a person.";
+/** A ticket about a safety incident: no money decision in code, whatever the model decides (Larkspur run 1: LK-19, an allergy case, was refunded and closed). */
+export const SAFETY = /\b(allerg(y|ies|ic)|anaphyla\w*|epi-?pen|hospital\w*|food poisoning|poisoned|vomit\w*|threw up|got sick|been sick|was sick|made me (ill|sick)|injur(y|ed|ies)|chok(ed|ing)|hives|rash)\b/i;
 const MAX_MONEY_CALLS = 6; // hard stop per delivery, whatever the model asks for
 const AMOUNT_KEYS = ["amount", "amount_cents", "cents", "refund_amount", "credit_amount", "value"];
 /** Money amount a call would move, from the usual argument names; 0 if the call carries none. */
@@ -54,7 +60,7 @@ const SYSTEM = `You resolve deliveries for a client's customer-support desk. You
 - If an action needs approval (over the approval limit in the policy or answers), call teamchat_request_approval and stop with status "deferred". Never move money before it is approved.
 - Before acting, check whether this ticket was already handled (its status, replies, refunds already issued on the order). Never repeat an action that was already done.
 - Do each money action at most once. Customers are brief: a ticket does not need to state a reason or a date. If the policy and the order data allow the request and the amount is within the approval limit, act on it. Hand a ticket to a person only when the policy forbids it, the facts conflict, or you truly cannot tell.
-- Platform notes: channel names are written without a leading #. Use only a channel the client's people or policy named; never guess one. Read the whole ticket result: the customer's message, and details such as a new address or a subscription id, may sit in any field (text, body, messages, subject, fields). An injury, allergic reaction, illness or other safety incident goes to a person with no money decision, even if the client did not say so. You may call several independent tools in one step. After your last action, reply with the final JSON straight away.
+- Platform notes: channel names are written without a leading #. Use only a channel the client's people or policy named; never guess one. Read the whole ticket result: the customer's message, and details such as a new address or a subscription id, may sit in any field (text, body, messages, subject, fields). An injury, allergic reaction, illness or other safety incident goes to a person with no money decision, even if the client did not say so. You may call several independent tools in one step. World calls can be slow (10 to 20 seconds each) and the delivery has a deadline: make each call count. Do not repeat a lookup with guessed ids; if a lookup fails twice, reply to the customer and hand the ticket to a person. After your last action, reply with the final JSON straight away.
 - Always finish a ticket you handled by setting its status: "solved" after a completed refund or answer, or the hand-off status (see "Handing to a person") if a person must decide. Never leave a handled ticket "open".
 - Deliveries that are not tickets (for example schedule.* jobs) move no money. Post or reply only what the tool results back up; never say that nothing happened, or that something did, without having read it. If nothing needs doing, do nothing and answer handled with "no action needed".
 - When finished, reply with JSON only: {"status":"handled"|"deferred"|"rejected","summary":"one or two sentences"}`;
@@ -168,9 +174,16 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
     ? { status: "rejected", summary: `A money action failed (${[...failedMoney].join(", ")}) and was not completed; no refund is confirmed. Model said: ${r.summary}`.slice(0, 2000) }
     : r;
   const session = newSession(); // one delivery stays on one provider unless it fails
+  const safety = SAFETY.exec(JSON.stringify(ticketData ?? ""))?.[0];
   for (let step = 0; step < MAX_STEPS; step++) {
-    const reply = await chat({ messages, tools: defs, deadlineMs: o.deadlineMs, label: `${o.scope}#${step}`, session });
+    const wrap = step > 0 && o.deadlineMs - Date.now() < wrapMs();
+    if (wrap) messages.push({ role: "user", content: WRAP_NOTE });
+    const reply = await chat({ messages, tools: wrap ? [] : defs, deadlineMs: o.deadlineMs, label: `${o.scope}#${step}${wrap ? "-wrap" : ""}`, session });
     messages.push(reply);
+    if (wrap) {
+      const r = settle(parseOutcome(reply.tool_calls?.length ? null : reply.content, acted));
+      return r.status === "rejected" && /no usable answer/.test(r.summary) ? { status: "deferred", summary: "Ran out of time before finishing; a person must finish this ticket." } : r;
+    }
     if (!reply.tool_calls?.length) return settle(parseOutcome(reply.content, acted));
     for (const call of reply.tool_calls) {
       const name = call.function.name;
@@ -178,6 +191,8 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
       try {
         const args = JSON.parse(call.function.arguments || "{}");
         if (MONEY.test(name) && ++moneyCalls > MAX_MONEY_CALLS) throw new Error("money action limit reached for this delivery");
+        if (o.deadlineMs - Date.now() < wrapMs() / 2) throw new Error("SKIPPED by the harness: not enough time left for this call to finish. Do not call more tools; give your final answer.");
+        if (MONEY.test(name) && safety) throw new Error(`BLOCKED by the harness: the ticket reports a safety incident ("${safety}"), so no money moves without a person. Reply to the customer with care, hand the ticket to a person (see "Handing to a person"), and finish with status "deferred".`);
         if (MONEY.test(name) && !o.ticketId) throw new Error("BLOCKED by the harness: this delivery has no ticket, so no money may move. Do not retry; finish with status handled and say no action was needed.");
         if (MONEY.test(name)) {
           const why = moneyBlock(name, ticketData, orderData, rules);

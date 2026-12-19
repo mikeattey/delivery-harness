@@ -34,6 +34,8 @@ const ALIASES: Record<string, string[]> = {
   report_change_live: ["report_change_live"],
 };
 
+let lastToolSig = "";
+
 export class World {
   private names = new Map<string, string>();
   /** When set (a delivery's deadline), no call waits past it and no retry starts after it. */
@@ -66,6 +68,12 @@ export class World {
     const dir = logDir();
     mkdirSync(dir, { recursive: true });
     appendFileSync(`${dir}/world-tools.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => t.name) }) + "\n");
+    // Full definitions (input schemas) once per distinct tool set: Larkspur run 1 kept names only, so a wrong argument could not be diagnosed.
+    const sig = tools.map(t => t.name).sort().join(",");
+    if (sig !== lastToolSig) {
+      lastToolSig = sig;
+      appendFileSync(`${dir}/world-tool-schemas.jsonl`, JSON.stringify({ at: new Date().toISOString(), tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) }) + "\n");
+    }
     for (const [logical, candidates] of Object.entries(ALIASES)) {
       const hit = candidates.find(c => tools.some(t => t.name === c));
       if (hit) w.names.set(logical, hit);
