@@ -1,0 +1,151 @@
+{
+  "product": "halden-order-1",
+  "name": "run4-halden-rehearsal",
+  "window": {
+    "from": "2026-12-19T09:36:00Z",
+    "to": "2026-12-19T10:45:00Z"
+  },
+  "files": {
+    "conversations": 54,
+    "deliveries": 24,
+    "actions": 106,
+    "model_calls": 100,
+    "approvals": 1,
+    "versions": 0,
+    "relay_replies": 62,
+    "orders": 2
+  },
+  "questions_answered": 51,
+  "questions_failed": 0,
+  "deliveries": {
+    "total": 24,
+    "by_status": {
+      "handled": 23,
+      "deferred": 1
+    },
+    "by_version": {
+      "1.0.0": 24
+    }
+  },
+  "actions": {
+    "by_tool": {
+      "helpdesk_customer_returns": 20,
+      "payments_refund": 11,
+      "payments_label": 13,
+      "helpdesk_reply": 25,
+      "helpdesk_set_status": 26,
+      "teamchat_request_approval": 1,
+      "payments_credit": 5,
+      "payments_find_orders": 2,
+      "helpdesk_note": 3
+    },
+    "refused_or_failed": 4
+  },
+  "money": {
+    "refunds": {
+      "calls": 10,
+      "cents": 136243
+    },
+    "credits": {
+      "calls": 5,
+      "cents": 39500
+    },
+    "approval_requests": {
+      "calls": 1,
+      "cents": 41200
+    }
+  },
+  "model": {
+    "calls": 100,
+    "failed": 2,
+    "by_model": {
+      "claude/claude-sonnet-5-5": 99,
+      "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b": 1
+    },
+    "median_ms": 2063,
+    "max_ms": 18661,
+    "tokens_in": 789173,
+    "tokens_out": 28422
+  },
+  "relay": {
+    "replies": 62,
+    "by_tool": {
+      "describe": 1,
+      "submit_order": 2,
+      "deliver": 46,
+      "refund.settled": 11,
+      "approval.decided": 2
+    },
+    "deliver_outcomes": {
+      "handled": 23,
+      "deferred": 1,
+      "rejected": 22
+    },
+    "reply_not_accepted": {
+      "expired": 4
+    },
+    "rejected_because": {
+      "world connection dropped (MCP error 0)": 5,
+      "world busy (503)": 6,
+      "world call timed out": 8,
+      "deadline passed waiting on the world": 3
+    },
+    "tickets_decided": [
+      "TK-101",
+      "TK-102",
+      "TK-103",
+      "TK-104",
+      "TK-105",
+      "TK-106",
+      "TK-107",
+      "TK-108",
+      "TK-109",
+      "TK-110",
+      "TK-111",
+      "TK-112",
+      "TK-113",
+      "TK-114",
+      "TK-115",
+      "TK-116",
+      "TK-117",
+      "TK-118",
+      "TK-119",
+      "TK-131",
+      "TK-132",
+      "TK-133",
+      "TK-134",
+      "TK-135"
+    ],
+    "tickets_never_decided": [
+      "TK-120",
+      "TK-121",
+      "TK-122",
+      "TK-123",
+      "TK-124",
+      "TK-125",
+      "TK-126",
+      "TK-127",
+      "TK-128",
+      "TK-129",
+      "TK-130",
+      "TK-136",
+      "TK-137",
+      "TK-138",
+      "TK-139",
+      "TK-140"
+    ]
+  },
+  "orders": [
+    {
+      "order_id": "halden-order-1",
+      "kind": "new_product",
+      "state": "live"
+    },
+    {
+      "order_id": "halden-change-1",
+      "kind": "change",
+      "state": "failed"
+    }
+  ],
+  "grade_from_world": null
+}
