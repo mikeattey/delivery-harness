@@ -70,6 +70,6 @@ Last updated 19 Dec 2026, after Larkspur run 1 (ended early, not submitted) and 
 
 **Cost is an estimate.** Run 3 used 1,401,636 input and 49,934 output tokens (`deliveries/run3-halden-summary.json`), about $3.30 at Sonnet 5.5 list prices ($2 / $10 per million). Run 4 used 789,173 in and 28,422 out (`deliveries/run4-halden-rehearsal-summary.json`), about $1.86. Both treat the few Nemotron calls as Sonnet. Larkspur run 1 used 1,637,016 in and 78,293 out on Claude (about $4.06) and 1,843,890 in and 151,265 out on Nemotron (`ledger/run5-larkspur-1-model-calls.jsonl`); counted all at Sonnet prices it would be about $9.26. No bill backs any of these. From run 2 on, each ledger line carries its own `cost_usd` estimate.
 
-**Authorship.** I designed and directed the work; much of the code and these documents were written with Claude Code, and its commits carry a `Co-Authored-By` trailer. The repo has no remote; history is local.
+**Authorship.** I designed and directed the work; much of the code and these documents were written with Claude Code, and its commits carry a `Co-Authored-By` trailer. The repo is published at https://github.com/mikeattey/delivery-harness (first pushed 19 Dec 2026, after the work above was done locally).
 
 **Watching (optional ask #10).** Deliveries, model calls, approvals and switches are logged. Nothing turns them into issues.
