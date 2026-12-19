@@ -30,6 +30,8 @@ export function submitOrder(a: Obj) {
     if (a.kind === "new_product") { store.resetProduct(a.order_id); forgetProduct(a.order_id); } else store.deleteOrder(a.order_id);
     prior = undefined;
   }
+  // A resent order whose first try failed (run 4: the world was busy when halden-change-1 arrived) runs again.
+  if (prior && prior.state === "failed") { store.deleteOrder(a.order_id); prior = undefined; }
   if (prior) return JSON.parse(prior.result); // repeat inside the same run: same answer, no second order
   const result = { accepted: true, product_id: a.kind === "change" ? a.product_id ?? a.order_id : a.order_id, message: "queued" };
   store.putOrder(a.order_id, a.run_id, a.kind, a, result);

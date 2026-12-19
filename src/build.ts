@@ -87,8 +87,17 @@ export async function runOrder(order: Obj): Promise<void> {
 
 export function startOrder(order: Obj): void {
   if (!isWorldUrl(order.world?.mcp_url)) return; // synthetic URL during Check contract: do nothing
-  void runOrder(order);
+  void (async () => {
+    // A change order is sent once: if the world was down when it came (run 4), try it again rather than leave the old rules live.
+    const tries = order.kind === "change" ? CHANGE_RETRY_MS.length + 1 : 1;
+    for (let i = 0; i < tries; i++) {
+      if (i > 0) await sleep(CHANGE_RETRY_MS[i - 1]);
+      await runOrder(order);
+      if (store.getOrder(order.order_id)?.state !== "failed") return;
+    }
+  })();
 }
+const CHANGE_RETRY_MS = (process.env.CHANGE_RETRY_MS ?? "15000,45000").split(",").map(Number).filter(n => n >= 0);
 
 // ---- change orders: blue-green ----
 // The product is the harness's delivery path plus the client's words; a version is the build plus the change orders in
