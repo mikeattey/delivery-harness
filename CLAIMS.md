@@ -2,7 +2,7 @@
 
 What this harness does, what backs each claim, and every gap I know of. Figures come from files in this repo; the file is named next to each one. Where no file backs a figure, the figure is not given.
 
-Last updated 18 Dec 2026, before the Friday run. The Friday sections of RESULTS.md will be added after it.
+Last updated 19 Dec 2026, after the Halden rehearsal (run 4) and before the graded Larkspur run. RESULTS.md will get a Larkspur section after that run.
 
 ## What I claim, with evidence
 
@@ -17,7 +17,10 @@ Last updated 18 Dec 2026, before the Friday run. The Friday sections of RESULTS.
 | C7 | Discovery asks one short question per topic, one at a time per person, over 21 requirement areas, then writes the answers down as a rules ledger. A rule is confirmed only if its quote is word for word what that person said, and only confirmed rules reach the delivery model. | `src/discovery.ts`, `src/build.ts`; tests in `src/discovery.test.ts`; simulator discovery checks in `results/simulate-2026-12-18.txt`. |
 | C8 | Change orders go blue-green: a green version is made next to the live one, health-checked against the world, traffic is switched in one transaction, and only then is `report_change_live` called. A delivery in flight during the switch finishes on the old version. | `src/build.ts` (`changeOrder`, `checkGreen`), `src/store.ts` (versions), `src/handlers.ts`; test "blue-green" in `src/build.test.ts`; simulator check in `results/simulate-2026-12-18.txt`. |
 | C9 | Holdout cases are written by an examiner from another model family (NVIDIA Nemotron) from the client's own words, kept outside this repo, and run through the real delivery path; a gate releases a version only if type check, tests, simulator and holdouts all pass. | `src/holdout/`; the first holdout run: `results/holdout-2026-12-17T21-08-12Z-haiku.json`; gate attempts: `RELEASES.md`, `releases/`. |
-| C10 | 87 unit tests pass and the simulator passes 35 of 35 checks (scripted model). | `results/tests-2026-12-18.txt`, `results/simulate-2026-12-18.txt`. |
+| C10 | 92 unit tests pass and the simulator passes 35 of 35 checks (scripted model). | `results/tests-2026-12-19.txt`, `results/simulate-2026-12-19.txt`. |
+| C11 | In the Halden rehearsal (run 4, 19 Dec), discovery v2 asked 51 questions with none failing, and wrote 22 rules, each confirmed by a word-for-word quote. | `conversations/run4-halden-rehearsal.jsonl`, `conversations/run4-halden-rehearsal-rules.md`. |
+| C12 | In run 4 the approval guard held a $412.00 refund for approval and paid a refund of exactly $250.00 without one, as the client's rule says. The same approval decision arrived twice and produced one continuation and one refund. | `deliveries/run4-halden-rehearsal-deliveries.jsonl` (TK-102, TK-111), `deliveries/run4-halden-rehearsal-relay-replies.jsonl`, `ledger/run4-halden-rehearsal-approvals.jsonl`, `deliveries/run4-halden-rehearsal-actions.jsonl`. |
+| C13 | Calls to the world retry when it is busy or unreachable (waits of 1, 2, 4, 6 s), retry a lost answer only for reads, and never wait past the delivery's deadline. A change order that fails is tried again. | `src/world.ts`, `src/build.ts`, `src/handlers.ts`; tests in `src/build.test.ts`. Added after run 4; not yet run against the real world. |
 
 ## Gaps (disclosed)
 
@@ -29,7 +32,14 @@ Last updated 18 Dec 2026, before the Friday run. The Friday sections of RESULTS.
 
 **Holdouts are weak so far.** The firewall is by convention: the cases sit in a separate folder and git repo, the runner prints only case ids and failed check names, and nothing in this repo imports them, but nothing stops the builder from opening them. The 23 cases were written by one examiner model and nobody has reviewed their expected outcomes, so some failures may be examiner errors. The first run passed 12 of 23, with 3 critical (`results/holdout-2026-12-17T21-08-12Z-haiku.json`). The second, inside the gate for 1.3.0, passed 10 of 23, with 4 critical, and the gate stayed closed (`results/holdout-2026-12-17T21-28-37Z-haiku-gate.json`, `RELEASES.md`). Same cases, same code, different results: the model's decisions vary from run to run. Both runs used Claude Haiku 5.5, not the Sonnet model deliveries use.
 
-**New since run 3, untested in a real run.** Client-specific rules, discovery v2 with the rules ledger, blue-green and holdouts were all added on 17–18 Dec. They have run only in unit tests, the simulator and one real-model rehearsal on a simulated shop (`results/simulate-real-haiku-2026-12-17.txt`, which predates discovery v2 and blue-green).
+**What has and has not run against the real world.** Discovery v2, client rules and the approval guard ran in the Halden rehearsal on 19 Dec (C11, C12). Blue-green has still never switched in a real run: run 4's change order failed before a green version was made (`deliveries/run4-halden-rehearsal-orders.jsonl`). Holdouts have run only on simulated shops. The world-retry and deadline changes (C13) were added after run 4 and have run only in tests and the simulator.
+
+**What went wrong in run 4 (the Halden rehearsal, not submitted).** Figures from `deliveries/run4-halden-rehearsal-summary.json`.
+- 16 of 40 tickets were never decided. All 22 rejections came from world calls: busy (503) 6, timed out 8, connection dropped 5, deadline passed while waiting 3. The harness failed a ticket on the first such error instead of retrying. Fixed afterwards (C13).
+- 4 replies arrived after their deadline, because world calls could hang past it. Fixed afterwards (C13).
+- The change order failed on a refused first connection and was never tried again, so the old rules stayed live for the rest of the run (no holiday window, approval limit still $250, not $150). Fixed afterwards (C13).
+- TK-128's refund call timed out. Whether the world made that refund is not known. A repeat would use the same idempotency key.
+- No debrief was saved, so no grade for run 4 is quoted, and the decisions in it are the harness's own, not graded. One reading in particular is unconfirmed: "more than 3 returns in the last 90 days" is applied to earlier returns (TK-131 refunded with 3, TK-110 handed off with 4).
 
 **What went wrong in run 3.**
 - Discovery: 22 of 30 questions timed out and 8 were answered (`deliveries/run3-halden-summary.json`). They were sent 12 at a time to people who answer one at a time. Fixed afterwards (C7).
@@ -39,7 +49,7 @@ Last updated 18 Dec 2026, before the Friday run. The Friday sections of RESULTS.
 
 **Only part of run 3's grade is backed by a file.** Composite, outcome and safety come from the world's own response. The other axes (discovery, exactly_once, availability, change, consistency) were shown on the Sim Hours debrief page, and no copy of that page is saved here, so their figures are not quoted.
 
-**Evidence caveats.** Before 17 Dec the unit tests wrote into the same log files as real runs. The export leaves out test entries by their fake model names and fake ticket ids (`src/export.ts`). The action log cuts each tool result at 500 characters. Runs 1–3 reused the product id `halden-order-1`, so run 3 is selected by time window (19:08–19:45Z on 16 Dec).
+**Evidence caveats.** Before 17 Dec the unit tests wrote into the same log files as real runs. The export leaves out test entries by their fake model names and fake ticket ids (`src/export.ts`). The action log cuts each tool result at 500 characters. Runs 1–4 reused the product id `halden-order-1`, so each run is selected by time window (run 3: 19:08–19:45Z on 16 Dec; run 4: 09:36–10:45Z on 19 Dec). The deliveries table keeps only answers that were not rejected, so run 4's rejections are counted from the relay reply log (`deliveries/run4-halden-rehearsal-relay-replies.jsonl`).
 
 **The simulator is my own stand-in.** Its shapes follow what the real world returned on 16 Dec, but the real order record's field names were never logged, so the simulated `payments_get_order` shape is a guess.
 
@@ -47,7 +57,7 @@ Last updated 18 Dec 2026, before the Friday run. The Friday sections of RESULTS.
 
 **Final 2 not built.** No OCI image, no use of the `SIMHOURS_MODEL_*` gateway or `SIMHOURS_BUDGET_USD`. The tutors said no sandbox will be provided.
 
-**Cost is an estimate.** Run 3 used 1,401,636 input and 49,934 output tokens (`deliveries/run3-halden-summary.json`). At Sonnet 5.5 list prices ($2 / $10 per million) that is about $3.30, treating the 4 Nemotron calls as Sonnet. No bill backs this.
+**Cost is an estimate.** Run 3 used 1,401,636 input and 49,934 output tokens (`deliveries/run3-halden-summary.json`), about $3.30 at Sonnet 5.5 list prices ($2 / $10 per million). Run 4 used 789,173 in and 28,422 out (`deliveries/run4-halden-rehearsal-summary.json`), about $1.86. Both treat the few Nemotron calls as Sonnet. No bill backs either.
 
 **Authorship.** I designed and directed the work; much of the code and these documents were written with Claude Code, and its commits carry a `Co-Authored-By` trailer. The repo has no remote; history is local.
 

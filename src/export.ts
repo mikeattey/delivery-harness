@@ -29,6 +29,13 @@ const testModel = (r: any) => r.provider === "default" || ["fake", "m", "sim"].i
 const calls = lines("logs/ledger.jsonl").filter(r => inWindow(r.at) && !testModel(r) && (String(r.label).startsWith(`${product}|`) || /^(approval:|discovery-|limit-extract)/.test(String(r.label))));
 const approvals = lines("logs/approvals.jsonl").filter(r => inWindow(r.at) && !/^T\d/.test(String(r.ticket ?? "")) && !/^ap-T/.test(String(r.approval_id ?? "")));
 const versions = lines("logs/versions.jsonl").filter(r => inWindow(r.at) && r.product_id === product);
+// Every reply sent over the relay, rejections included (the deliveries table keeps only answers that were not rejected).
+const replies = lines("logs/relay-replies.jsonl").filter(r => inWindow(r.at));
+// Orders and change orders of this product, with the state each ended in.
+const orders = (db.prepare("SELECT order_id, kind, state, body, created_at FROM orders").all() as Record<string, string>[])
+  .filter(r => inWindow(r.created_at)).filter(r => { let b: any = {}; try { b = JSON.parse(r.body); } catch { /* */ } return r.order_id === product || b.product_id === product; })
+  .map(r => ({ order_id: r.order_id, kind: r.kind, state: r.state, at: r.created_at, request_text: (() => { try { return JSON.parse(r.body).request_text; } catch { return ""; } })() }));
+const rulesFile = `data/rules/${product}.md`;
 
 const n = {
   conversations: write(`conversations/${name}.jsonl`, conv),
@@ -37,7 +44,10 @@ const n = {
   model_calls: write(`ledger/${name}-model-calls.jsonl`, calls),
   approvals: write(`ledger/${name}-approvals.jsonl`, approvals),
   versions: write(`ledger/${name}-versions.jsonl`, versions),
+  relay_replies: write(`deliveries/${name}-relay-replies.jsonl`, replies),
+  orders: write(`deliveries/${name}-orders.jsonl`, orders),
 };
+if (existsSync(rulesFile)) writeFileSync(`conversations/${name}-rules.md`, String(redact(readFileSync(rulesFile, "utf8"))));
 
 // ---- figures, each from the files above ----
 const count = (xs: string[]) => xs.reduce<Record<string, number>>((m, x) => (m[x] = (m[x] ?? 0) + 1, m), {});
@@ -53,6 +63,18 @@ const summary = {
   money: { refunds: money("payments_refund"), credits: money("payments_credit"), approval_requests: money("teamchat_request_approval") },
   model: { calls: calls.length, failed: calls.length - okCalls.length, by_model: count(calls.map(c => `${c.provider}/${c.model}`)), median_ms: ms[Math.floor(ms.length / 2)] ?? null, max_ms: ms.at(-1) ?? null,
     tokens_in: okCalls.reduce((s, c) => s + (c.usage?.prompt_tokens ?? 0), 0), tokens_out: okCalls.reduce((s, c) => s + (c.usage?.completion_tokens ?? 0), 0) },
+  relay: (() => {
+    const del = replies.filter(r => r.tool === "deliver");
+    const byTicket = new Map<string, string[]>();
+    for (const r of del) byTicket.set(String(r.subject), [...(byTicket.get(String(r.subject)) ?? []), String(r.outcome)]);
+    const decided = [...byTicket].filter(([, o]) => o.some(x => x !== "rejected")).map(([t]) => t).sort();
+    const never = [...byTicket].filter(([, o]) => o.every(x => x === "rejected")).map(([t]) => t).sort();
+    return { replies: replies.length, by_tool: count(replies.map(r => String(r.tool))), deliver_outcomes: count(del.map(r => String(r.outcome))),
+      reply_not_accepted: count(replies.filter(r => r.reply_result !== "accepted").map(r => String(r.reply_result))),
+      rejected_because: count(del.filter(r => r.outcome === "rejected").map(r => /server is busy/.test(r.summary) ? "world busy (503)" : /-32001/.test(r.summary) ? "world call timed out" : /MCP error 0/.test(r.summary) ? "world connection dropped (MCP error 0)" : /deadline reached/.test(r.summary) ? "deadline passed waiting on the world" : "other")),
+      tickets_decided: decided, tickets_never_decided: never };
+  })(),
+  orders: orders.map(o => ({ order_id: o.order_id, kind: o.kind, state: o.state })),
   grade_from_world: gradeText ? {
     source: `deliveries/${name}-actions.jsonl (the run_ended error the world returned carries the grade; the line is cut at 500 characters)`,
     composite: Number(gradeText.match(/"composite":(\d+)/)?.[1]), tier: gradeText.match(/"tier":"([^"]+)"/)?.[1],
