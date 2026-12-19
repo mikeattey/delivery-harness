@@ -34,6 +34,11 @@ flowchart LR
   - Every mutating world call carries an idempotency key built from the business entity (scope + tool + order), not the request id. A re-delivery under a new `request_id` therefore replays the world's first result instead of paying again.
   - After the world refuses a call (nothing moved), the next attempt gets a new key. The attempt number is stored.
 - **Re-deliveries** arrive with a later `virtual_now`. Date rules use the time the request was first received.
+- **A slow or busy world** (`src/world.ts`, added after run 4).
+  - Connecting and every world call are retried when the world is busy (503 "server is busy"), answers 502–504, or cannot be reached, with waits of 1, 2, 4 and 6 s.
+  - A lost answer (connection dropped mid-call) is retried only for read tools. A write may already have happened, and replies and notes carry no idempotency key.
+  - During a delivery, no world call waits past the delivery's deadline, and no retry starts without 3 s to spare. The reply is always sent on time, even if it is a rejection.
+  - A change order that fails (for example, its first connection was refused) is tried again after 15 s and 45 s. If Sim Hours resends an order whose first try failed, it runs again.
 
 ## Serving a delivery (`src/agent.ts`)
 
