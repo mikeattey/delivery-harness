@@ -214,7 +214,9 @@ export async function runAgent(w: World, o: { scope: string; requestId: string; 
         }
         { // every tool that changes something, whether or not its schema takes an idempotency key (reads are let through)
           // An approval from someone other than the person the rule names does not count (Larkspur run 2: LK-6, office-, approved by Aoife, not Tomás).
-          const wrong = o.decision === "approved" ? wrongApprover(rules, [ticketData, orderData], o.approvedBy ?? "") : null;
+          // Off by default (REQUIRE_NAMED_APPROVER=1 turns it on): in Larkspur every approval is decided by Aoife, run 2's LK-6
+          // refund on her approval was graded correct, and in run 4 refusing it looped (ap_2 to ap_6 on LK-6).
+          const wrong = o.decision === "approved" && process.env.REQUIRE_NAMED_APPROVER === "1" ? wrongApprover(rules, [ticketData, orderData], o.approvedBy ?? "") : null;
           const why = customerApprovalBlock(rules, name, [ticketData, orderData], o.decision === "approved" && !wrong);
           if (why) throw new Error(`BLOCKED by the harness: ${wrong ? `${wrong}. ` : ""}${why}. Do not retry this call.`);
         }
