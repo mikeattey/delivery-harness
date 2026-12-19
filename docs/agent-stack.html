@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent stack explained</title>
+<meta name="claude:search" content="An explainer of the parts of an AI agent: model, harness, agent loop, tools over MCP and the world they act on, drawn as one component diagram. It compares a chat app, a coding harness and a delivery harness side by side, defines the common AI engineering terms, and lists lessons learned building a delivery harness. Also known as agent architecture, LLM harness anatomy, or agentic system diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;800&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131f4a;--ink:#eef1ff;--dim:#aeb6d8;--rule:#2a3768;--blue:#3b4fd8;--teal:#4fc1c6;--sun:#f7e463;--red:#e8452c}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px)}
+h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:14px}
+h3{font-size:19px;font-weight:800;margin-bottom:4px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:var(--teal)}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:18px;color:var(--dim);margin-top:12px}
+.lede b{color:var(--ink)}
+nav.scroll{display:flex;gap:22px;margin-top:20px;white-space:nowrap}
+nav.scroll a{flex:none;text-decoration:none;font-weight:700;padding:10px 0;border-bottom:2px solid var(--teal)}
+.scroll{overflow-x:auto}
+figure{margin:22px 0 0}
+figure .scroll svg{display:block;width:100%;min-width:660px;height:auto}
+figcaption{color:var(--dim);font-size:15px;margin-top:10px;max-width:80ch}
+.alt{background:#0f1a40}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:12px 14px 12px 0;border-bottom:1px solid var(--rule)}
+th{font-family:"Red Hat Display",sans-serif;font-weight:800;font-size:16px;border-bottom:2px solid var(--teal)}
+td:first-child{font-weight:700;color:var(--sun);width:15%}
+td:last-child{color:var(--ink)}
+th:last-child{color:var(--teal)}
+.key{border-left:4px solid var(--red);padding:4px 0 4px 16px;margin-top:22px;font-size:18px;max-width:72ch}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 40px;margin:0}
+dl div{padding:16px 0;border-top:1px solid var(--rule)}
+dt{font-family:"Red Hat Display",sans-serif;font-weight:800;font-size:19px}
+dd{margin:4px 0 0;color:var(--dim)}
+dd b{color:var(--ink);font-weight:500}
+dd i{font-style:normal;color:var(--teal)}
+.lessons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:8px 40px}
+.lessons article{padding:16px 0;border-top:1px solid var(--rule)}
+.lessons p{color:var(--dim);margin:6px 0 0}
+.lessons .ev{color:var(--sun);font-size:15px}
+footer{color:var(--dim);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;width:auto}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:500}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band" id="diagram">
+<div class="wrap">
+<h1>Agent = model + harness + tools</h1>
+<p class="lede">The model only turns text into text. <b>Everything that makes it an agent</b>, deciding what it sees, running what it asks for, refusing what it must not do and proving what happened, is code around it: the harness. Claude for Mac, Claude Code and our Week 2 delivery harness are three harnesses around the same kind of model.</p>
+<nav class="scroll" aria-label="Sections"><a href="#diagram">The diagram</a><a href="#harnesses">Three harnesses</a><a href="#terms">Terms</a><a href="#lessons">What we learned</a></nav>
+
+<figure>
+<div class="scroll">
+<svg viewBox="0 0 1000 610" role="img" aria-label="A trigger starts the harness. Inside the harness a context builder writes the prompt, the agent loop sends it to the model and gets back an answer or a tool call, guards check each tool call before it reaches the tools, and the tools change the world. State and evidence record everything, and a release pipeline checks the harness before it goes live.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#eef1ff"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e8452c"/></marker>
+</defs>
+<g font-family="Red Hat Text, sans-serif" fill="#eef1ff">
+
+<!-- triggers -->
+<text x="20" y="128" font-size="14" fill="#aeb6d8">Trigger</text>
+<rect x="20" y="140" width="160" height="80" rx="10" fill="#131f4a" stroke="#aeb6d8"/>
+<text x="34" y="172" font-size="17" font-weight="700">You, typing</text>
+<text x="34" y="196" font-size="14" fill="#aeb6d8">chat app, Claude Code</text>
+<rect x="20" y="260" width="160" height="80" rx="10" fill="#131f4a" stroke="#aeb6d8"/>
+<text x="34" y="292" font-size="17" font-weight="700">An event</text>
+<text x="34" y="316" font-size="14" fill="#aeb6d8">webhook: deliver(ticket)</text>
+<line x1="180" y1="180" x2="236" y2="180" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="180" y1="300" x2="236" y2="300" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+
+<!-- harness -->
+<rect x="240" y="30" width="500" height="460" rx="16" fill="none" stroke="#4fc1c6" stroke-width="3"/>
+<text x="262" y="66" font-size="22" font-weight="800" font-family="Red Hat Display, sans-serif" fill="#4fc1c6">Harness</text>
+<text x="370" y="66" font-size="14" fill="#aeb6d8">the program around the model</text>
+
+<rect x="262" y="90" width="200" height="130" rx="10" fill="#131f4a" stroke="#3b4fd8"/>
+<text x="278" y="118" font-size="17" font-weight="700">Context builder</text>
+<text x="278" y="144" font-size="14" fill="#aeb6d8">system prompt</text>
+<text x="278" y="166" font-size="14" fill="#aeb6d8">client rules, with quotes</text>
+<text x="278" y="188" font-size="14" fill="#aeb6d8">ticket, history, changes</text>
+
+<rect x="520" y="90" width="200" height="130" rx="10" fill="#131f4a" stroke="#3b4fd8"/>
+<text x="536" y="118" font-size="17" font-weight="700">Agent loop</text>
+<text x="536" y="144" font-size="14" fill="#aeb6d8">ask the model</text>
+<text x="536" y="166" font-size="14" fill="#aeb6d8">run the tool it asks for</text>
+<text x="536" y="188" font-size="14" fill="#aeb6d8">feed back, repeat</text>
+<line x1="462" y1="155" x2="516" y2="155" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="470" y="146" font-size="13" fill="#aeb6d8">prompt</text>
+
+<rect x="520" y="270" width="200" height="130" rx="10" fill="#2a1420" stroke="#e8452c" stroke-width="2.5"/>
+<text x="536" y="298" font-size="17" font-weight="700" fill="#ff8a75">Guards, in code</text>
+<text x="536" y="324" font-size="14" fill="#eef1ff">approval limit, running total</text>
+<text x="536" y="346" font-size="14" fill="#eef1ff">idempotency keys</text>
+<text x="536" y="368" font-size="14" fill="#eef1ff">locks, client rules</text>
+<line x1="620" y1="220" x2="620" y2="266" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="630" y="249" font-size="13" fill="#aeb6d8">proposed call</text>
+
+<rect x="262" y="270" width="200" height="130" rx="10" fill="#131f4a" stroke="#3b4fd8"/>
+<text x="278" y="298" font-size="17" font-weight="700">State and evidence</text>
+<text x="278" y="324" font-size="14" fill="#aeb6d8">orders, deliveries</text>
+<text x="278" y="346" font-size="14" fill="#aeb6d8">ledger of every call</text>
+<text x="278" y="368" font-size="14" fill="#aeb6d8">live version (blue-green)</text>
+<line x1="520" y1="335" x2="466" y2="335" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="476" y="326" font-size="13" fill="#aeb6d8">logs</text>
+
+<rect x="262" y="420" width="458" height="50" rx="10" fill="#131f4a" stroke="#3b4fd8" stroke-dasharray="5 4"/>
+<text x="278" y="451" font-size="15">Change control: build green, check it, switch, then report live</text>
+
+<!-- model -->
+<rect x="800" y="60" width="180" height="140" rx="12" fill="#2b2a14" stroke="#f7e463" stroke-width="2.5"/>
+<text x="816" y="90" font-size="20" font-weight="800" font-family="Red Hat Display, sans-serif" fill="#f7e463">Model</text>
+<text x="816" y="116" font-size="14">Sonnet 5.5, then</text>
+<text x="816" y="136" font-size="14">Nemotron as fallback</text>
+<text x="816" y="164" font-size="14" fill="#aeb6d8">text in, text out</text>
+<text x="816" y="184" font-size="14" fill="#aeb6d8">no memory, no hands</text>
+<line x1="720" y1="128" x2="796" y2="112" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="796" y1="170" x2="724" y2="188" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="736" y="104" font-size="13" fill="#aeb6d8">messages</text>
+<text x="742" y="214" font-size="13" fill="#aeb6d8">tool call</text>
+
+<!-- tools -->
+<rect x="800" y="270" width="180" height="120" rx="12" fill="#131f4a" stroke="#eef1ff"/>
+<text x="816" y="300" font-size="20" font-weight="800" font-family="Red Hat Display, sans-serif">Tools</text>
+<text x="904" y="300" font-size="13" fill="#aeb6d8">over MCP</text>
+<text x="816" y="326" font-size="14" fill="#aeb6d8">get_ticket, refund</text>
+<text x="816" y="348" font-size="14" fill="#aeb6d8">credit, ask_person</text>
+<text x="816" y="370" font-size="14" fill="#aeb6d8">request_approval</text>
+<line x1="720" y1="315" x2="796" y2="315" stroke="#e8452c" stroke-width="2.5" marker-end="url(#ar)"/>
+<text x="730" y="306" font-size="13" fill="#ff8a75">allowed</text>
+<line x1="796" y1="360" x2="724" y2="360" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="738" y="380" font-size="13" fill="#aeb6d8">result</text>
+
+<!-- world -->
+<rect x="800" y="430" width="180" height="90" rx="12" fill="#131f4a" stroke="#eef1ff" stroke-dasharray="2 3"/>
+<text x="816" y="460" font-size="20" font-weight="800" font-family="Red Hat Display, sans-serif">World</text>
+<text x="816" y="486" font-size="14" fill="#aeb6d8">orders, money, people</text>
+<text x="816" y="506" font-size="14" fill="#aeb6d8">changes can't be undone</text>
+<line x1="890" y1="390" x2="890" y2="426" stroke="#eef1ff" stroke-width="2" marker-end="url(#ah)"/>
+<text x="898" y="414" font-size="13" fill="#aeb6d8">side effect</text>
+
+<!-- release pipeline -->
+<rect x="240" y="540" width="740" height="56" rx="12" fill="#131f4a" stroke="#4fc1c6" stroke-dasharray="6 5"/>
+<text x="260" y="574" font-size="15" font-weight="700" fill="#4fc1c6">Before it goes live</text>
+<text x="420" y="574" font-size="15">type check  →  unit tests  →  simulator  →  holdouts  →  release gate</text>
+<line x1="490" y1="540" x2="490" y2="494" stroke="#4fc1c6" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#ah)"/>
+<text x="498" y="522" font-size="13" fill="#aeb6d8">tests the harness</text>
+</g>
+</svg>
+</div>
+<figcaption>The model never touches the world. It proposes a tool call; the harness decides whether to run it. The red path is where an agent can lose money, so that is where checks in code sit.</figcaption>
+</figure>
+</div>
+</header>
+
+<section class="band alt" id="harnesses">
+<div class="wrap">
+<h2>Same parts, three harnesses</h2>
+<p>A chat app, a coding agent and our delivery harness all have this shape. What changes is who starts each turn, which tools are connected, and <b>who catches a mistake</b>.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Part</th><th>Claude for Mac (chat)</th><th>Claude Code (coding)</th><th>Our delivery harness</th></tr></thead>
+<tbody>
+<tr><td>Trigger</td><td>You send a message</td><td>You give it a task in the terminal</td><td>Sim Hours sends a webhook; no one is typing</td></tr>
+<tr><td>Model</td><td>Claude, picked in the app</td><td>Claude, picked with /model</td><td>Sonnet 5.5, with Nemotron if Sonnet fails</td></tr>
+<tr><td>Context</td><td>Your chat, files, project knowledge</td><td>CLAUDE.md, the files it reads, the chat</td><td>The client's policy, rules with quotes, the ticket, change orders</td></tr>
+<tr><td>Tools</td><td>Connectors over MCP: Drive, Slack, web</td><td>Read, Edit, Bash, plus MCP servers</td><td>The world's MCP tools: get_ticket, refund, credit, ask_person</td></tr>
+<tr><td>Safety</td><td>Asks your permission before actions</td><td>Permission prompts, modes, hooks</td><td>Guards in code that block the call, whatever the model says</td></tr>
+<tr><td>Human in the loop</td><td>You, every turn</td><td>You, on risky steps and the final diff</td><td>Nobody live; over the limit it must request approval</td></tr>
+<tr><td>Done when</td><td>You stop asking</td><td>The task works and you accept the diff</td><td>The ticket is right in the world before the deadline</td></tr>
+<tr><td>Proof</td><td>The conversation</td><td>The diff and the tests</td><td>Ledger, deliveries, results files</td></tr>
+</tbody>
+</table>
+</div>
+<p class="key">A coding harness can lean on a person reviewing the diff. A delivery harness acts with nobody watching, so every check a person would have made has to be written into code.</p>
+</div>
+</section>
+
+<section class="band" id="terms">
+<div class="wrap">
+<h2>The terms, in plain words</h2>
+<dl id="glossary"></dl>
+</div>
+</section>
+
+<section class="band alt" id="lessons">
+<div class="wrap">
+<h2>What Week 2 taught us</h2>
+<div class="lessons" id="lessonList"></div>
+</div>
+</section>
+
+<footer class="band">
+<div class="wrap">Built from the Week 2 harness: its code, its run 3 evidence on Halden Trail and its test results.</div>
+</footer>
+
+<script>
+{
+const terms = [
+  ["Model", "A function from text to text. It has no memory between calls, no hands and no clock.", "Sonnet 5.5, with Nemotron as fallback."],
+  ["Harness", "Everything around the model: what it is shown, which tools it may call, what is blocked, what is recorded.", "The Node server that answers Sim Hours."],
+  ["Agent", "A model in a harness that loops: it decides, acts through tools, sees the result and decides again.", "One ticket handled from reading to refund."],
+  ["Agent loop", "Call the model, run the tool it asked for, give it the result, repeat until it gives a final answer.", "runAgent in agent.ts."],
+  ["Tool call", "The model writes a structured request (a name and JSON arguments). The harness runs it, never the model.", "refund {order_id, amount_cents}."],
+  ["MCP", "Model Context Protocol: a standard plug so any harness can use any tool server. Like USB for tools.", "Sim Hours' world speaks MCP; so do Claude's connectors."],
+  ["Context engineering", "Choosing what goes in the prompt. More text is not better; the right, verified text is.", "Rules ledger: only rules with a real quote."],
+  ["Guardrail", "A check that stops a bad action. In code it always holds; in a prompt it is only a request.", "Approval limit with a running total."],
+  ["Idempotency", "Doing the same request twice has the same effect as doing it once. Retries are normal, so this is required.", "Keys built from the order; webhook replays answered from cache."],
+  ["Human in the loop", "A person approves steps the agent may not take alone.", "request_approval above the client's limit."],
+  ["Eval", "A repeatable test of how the agent behaves, scored against an expected answer.", "Unit tests, simulator, holdouts."],
+  ["Holdout", "Test cases the builder never sees, so they cannot be overfitted. The train/test split of agents.", "23 examiner cases in a separate repo."],
+  ["LLM as examiner or judge", "A second model writes or grades test cases. Useful, but needs a human spot check.", "Nemotron writes the holdouts; none reviewed yet."],
+  ["Mutation test", "Break the code on purpose and confirm a test fails. It tests the tests.", "Report-before-switch was caught."],
+  ["Blue-green", "Run the new version next to the old one, check it, then switch traffic in one step. Rollback is switching back.", "Change orders: 1.0.0 to 1.1.0."],
+  ["Fallback chain", "If one provider fails or times out, try the next. Availability without code changes.", "LLM_1 then LLM_2 in .env."]
+];
+const esc = s => s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+document.getElementById("glossary").innerHTML = terms.map(([t, d, ours]) =>
+  `<div><dt>${esc(t)}</dt><dd>${esc(d)}<br><i>Ours:</i> <b>${esc(ours)}</b></dd></div>`).join("");
+
+const lessons = [
+  ["Put anything irreversible behind code, not a prompt", "The model will sometimes be confidently wrong. A guard in code makes that harmless.", "Run 3: TK-119 tried $92 against a $50 limit and was blocked. Safety scored 10000 of 10000."],
+  ["Assume every message arrives twice", "Webhooks retry, runs reuse ids, people click twice. Key every side effect on the business entity, not the request.", "Today's fix: a new run reused the order id and inherited the old version."],
+  ["Rules belong to the client, not the code", "A rule hard-coded for one client breaks the next. Read rules from the client's own text and turn them on only when present.", "The Halden label-fee guard would have blocked every refund for a new client."],
+  ["Context is curated, not dumped", "Write down rules with the quote that supports them. Unsupported rules stay out of the prompt.", "The simulator plants a made-up rule; the ledger keeps it unconfirmed."],
+  ["Test in layers, and test the tests", "Unit tests check plumbing, a scripted simulator checks harness logic, holdouts check behaviour. Mutations prove each check can fail.", "87 tests, 35 simulator checks, 6 deliberate bugs caught."],
+  ["Keep the builder away from the exam", "If the builder sees the test cases, passing them proves little. Separate who writes the cases from who writes the code.", "The gate refused 1.3.0: holdouts 10 of 23, 4 critical."],
+  ["Change in a way you can undo", "Check the new version before it takes traffic, report it live only after the switch, let work in flight finish on the old one.", "Blue-green with an in-flight count of 0 at drain."],
+  ["Answer fast, work in the background", "Callers have deadlines. Acknowledge within the deadline and finish the job after.", "Deliver webhooks: 10 second deadline, model calls up to 12 seconds."],
+  ["If it is not in a file, it did not happen", "Every claim needs evidence someone else can open. Logs are part of the product.", "Final 3: every figure points to a file; the rest are disclosed as gaps."]
+];
+document.getElementById("lessonList").innerHTML = lessons.map(([h, p, e]) =>
+  `<article><h3>${esc(h)}</h3><p>${esc(p)}</p><p class="ev">${esc(e)}</p></article>`).join("");
+}
+</script>
+</body>
+</html>
