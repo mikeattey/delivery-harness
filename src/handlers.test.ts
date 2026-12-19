@@ -43,3 +43,16 @@ test("a new run forgets the last run's first-seen times and paid notes for that 
   assert.equal(store.getConfig(`paid|${id}|payments_refund|O1|1250`), undefined);
   assert.equal(store.getConfig(`paid|other-${id}|payments_refund|O1|1250`), "T1"); // another product keeps its notes
 });
+
+test("an approval id left over from another product is replaced; the same id for the same ticket keeps its state", async () => {
+  // Larkspur: ap_1 for LK-5 collided with Halden's ap_1 (TK-102, already decided), so LK-5's approval was ignored.
+  const id = `ap_c${Date.now()}`;
+  store.putApproval(id, "TK-102", "halden-x", "TK-102");
+  assert.ok(store.claimApproval(id));
+  store.putApproval(id, "LK-5", "larkspur-x", "LK-5");
+  const a = store.getApproval(id)!;
+  assert.equal(a.ticket_id, "LK-5"); assert.equal(a.product_id, "larkspur-x"); assert.equal(a.state, "waiting");
+  assert.ok(store.claimApproval(id));
+  store.putApproval(id, "LK-5", "larkspur-x", "LK-5"); // a replay of the same request must not reopen it
+  assert.equal(store.getApproval(id)!.state, "decided");
+});
